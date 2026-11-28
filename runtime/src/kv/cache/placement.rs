@@ -3,7 +3,7 @@
 //! blocks are consecutive, so a table grows right after its last block, or
 //! takes the first run of free blocks long enough, before scattered ones.
 
-use super::{BlockId, BlockTable, KvCache, KvResidency};
+use super::{BlockHash, BlockId, BlockTable, KvCache, KvResidency};
 use crate::error::{Result, RuntimeError};
 
 impl KvCache {
@@ -12,6 +12,7 @@ impl KvCache {
     pub fn allocate_after(&mut self, after: Option<BlockId>) -> Result<BlockId> {
         self.ensure_free_blocks(1)?;
         self.reuse_resident_blocks(1)?;
+        self.clear_after(after, 1)?;
         if let Some(start) = self.placement(1, after) {
             return self.take(BlockId(start));
         }
@@ -32,6 +33,7 @@ impl KvCache {
     ) -> Result<BlockTable> {
         self.ensure_free_blocks(count)?;
         self.reuse_resident_blocks(count)?;
+        self.clear_after(after, count)?;
         let mut table = BlockTable::with_block_size(self.config.block_size);
         if let Some(start) = self.placement(count, after) {
             for id in (start..).take(count) {
@@ -72,6 +74,33 @@ impl KvCache {
             return Some(start);
         }
         free_run(self.resident).then_some(self.resident)
+    }
+
+    /// Evicts the idle cached prefixes holding the `count` blocks right after
+    /// `after`, up to the first block a request holds. A table this request
+    /// extends did not match them: they continue a prompt it diverged from,
+    /// such as the previous request's tail and answer after a shared context,
+    /// and kept, they split its table in two runs.
+    fn clear_after(&mut self, after: Option<BlockId>, count: usize) -> Result<()> {
+        if self.residency != KvResidency::OnDemand {
+            return Ok(());
+        }
+        let Some(start) = after.and_then(|last| last.0.checked_add(1)) else {
+            return Ok(());
+        };
+        for id in (start..self.config.block_count).take(count) {
+            let block = self.block(BlockId(id))?;
+            if block.is_free() {
+                continue;
+            }
+            match block.hash {
+                Some(hash) if block.ref_count == 1 => {
+                    let _released = self.evict_prefix(BlockHash(hash))?;
+                },
+                _ => break,
+            }
+        }
+        Ok(())
     }
 
     /// The first run of `count` consecutive free blocks below the resident

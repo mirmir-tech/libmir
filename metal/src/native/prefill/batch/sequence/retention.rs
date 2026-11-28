@@ -34,6 +34,7 @@ impl Sequence {
             state,
             loaded.stream.config().kv_cache.block_size.max(1),
             bytes,
+            &loaded.stream,
         )?;
         self.next_checkpoint += 1;
         Ok(())

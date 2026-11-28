@@ -113,11 +113,27 @@ impl PrefixCache {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn insert_checkpoint(
         &mut self,
         model: &ModelId,
         tokens: &[u32],
         state: &SessionState,
+        block_size: usize,
+        bytes: usize,
+    ) -> Result<()> {
+        let snapshot = state.cache.snapshot_at(tokens.len())?;
+        self.insert_checkpoint_snapshot(model, tokens, state, snapshot, block_size, bytes)
+    }
+
+    /// Caches `snapshot`, taken of `state` after the prompt prefix `tokens`,
+    /// as a checkpoint a later prompt sharing that prefix resumes from.
+    pub(super) fn insert_checkpoint_snapshot(
+        &mut self,
+        model: &ModelId,
+        tokens: &[u32],
+        state: &SessionState,
+        snapshot: crate::engine::DecoderCache,
         block_size: usize,
         bytes: usize,
     ) -> Result<()> {
@@ -127,7 +143,7 @@ impl PrefixCache {
         let memory_group = self.pending_group(model, tokens).unwrap_or_else(|| self.new_group());
         let position = tokens.len();
         let floor = state.cache.prefix_floor()?;
-        let snapshot = PrefixSnapshot::new(state.cache.snapshot_at(position)?, position, None)?;
+        let snapshot = PrefixSnapshot::new(snapshot, position, None)?;
         let key = indexed_prefixes(model, tokens, None, position)
             .pop()
             .map(|(key, _)| key)
