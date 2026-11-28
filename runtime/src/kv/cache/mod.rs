@@ -99,6 +99,7 @@ impl KvCache {
                     .ok_or_else(|| RuntimeError::KvCache("KV block refcount overflow".into()))?;
             }
             entry.hash = Some(hash.0);
+            entry.parent = parent.map(|parent| parent.0);
             entry.token_count = tokens.len();
             old_hash
         };

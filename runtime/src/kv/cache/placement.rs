@@ -76,25 +76,30 @@ impl KvCache {
         free_run(self.resident).then_some(self.resident)
     }
 
-    /// Evicts the idle cached prefixes holding the `count` blocks right after
-    /// `after`, up to the first block a request holds. A table this request
-    /// extends did not match them: they continue a prompt it diverged from,
-    /// such as the previous request's tail and answer after a shared context,
-    /// and kept, they split its table in two runs.
+    /// Evicts the idle cached continuation of the table's last block, `after`,
+    /// among the `count` blocks right after it. The table this request
+    /// extends matched `after` but not its continuation: the rest of a prompt
+    /// it diverged from, such as the previous request's tail and answer after
+    /// a shared context, which kept splits its table in two runs. Another
+    /// prefix there, another context perhaps, stays cached.
     fn clear_after(&mut self, after: Option<BlockId>, count: usize) -> Result<()> {
         if self.residency != KvResidency::OnDemand {
             return Ok(());
         }
-        let Some(start) = after.and_then(|last| last.0.checked_add(1)) else {
+        let Some(after) = after else {
             return Ok(());
         };
-        for id in (start..self.config.block_count).take(count) {
+        let Some(mut parent) = self.block(after)?.hash else {
+            return Ok(());
+        };
+        for id in (after.0.saturating_add(1)..self.config.block_count).take(count) {
             let block = self.block(BlockId(id))?;
             if block.is_free() {
                 continue;
             }
-            match block.hash {
-                Some(hash) if block.ref_count == 1 => {
+            match (block.hash, block.parent) {
+                (Some(hash), Some(continued)) if continued == parent && block.ref_count == 1 => {
+                    parent = hash;
                     let _released = self.evict_prefix(BlockHash(hash))?;
                 },
                 _ => break,

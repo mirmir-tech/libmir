@@ -90,3 +90,33 @@ fn on_demand_tables_continue_over_a_diverged_cached_tail() -> Result<()> {
     assert_eq!(cache.stats().cached_prefixes, 2);
     Ok(())
 }
+
+/// A request extending one cached context leaves the next context, cached
+/// right after it, for the request that matches it.
+#[test]
+fn on_demand_tables_leave_the_next_cached_context() -> Result<()> {
+    let config = CacheConfig {
+        block_size: 1,
+        block_count: 16,
+        dtype: KvCacheDType::Auto,
+    };
+    let mut cache = KvCache::with_residency(config, KvResidency::OnDemand);
+    let gemma = model("gemma");
+    let first = cache.allocate_blocks(2)?;
+    let second = cache.allocate_blocks(2)?;
+    for (salt, table) in [(0_u32, &first), (10, &second)] {
+        let mut parent = None;
+        for (token, block) in (salt..).zip(table.blocks()) {
+            parent = Some(cache.commit_prefix_block(&gemma, parent, *block, &[token])?);
+        }
+    }
+    let _released = cache.release_table(&first)?;
+    let _released = cache.release_table(&second)?;
+    for block in first.blocks() {
+        cache.retain(*block)?;
+    }
+    let tail = cache.allocate_blocks_after(1, Some(BlockId(1)))?;
+    assert_ne!(tail.blocks(), [BlockId(2)]);
+    assert_eq!(cache.stats().cached_prefixes, 4);
+    Ok(())
+}
