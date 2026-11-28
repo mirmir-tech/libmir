@@ -120,3 +120,27 @@ fn on_demand_tables_leave_the_next_cached_context() -> Result<()> {
     assert_eq!(cache.stats().cached_prefixes, 4);
     Ok(())
 }
+
+/// A full cache whose free blocks are scattered evicts the oldest idle
+/// prefix, taken in a run, for a table that needs a run.
+#[test]
+fn a_full_on_demand_cache_frees_a_run_for_a_table() -> Result<()> {
+    let config = CacheConfig {
+        block_size: 1,
+        block_count: 8,
+        dtype: KvCacheDType::Auto,
+    };
+    let mut cache = KvCache::with_residency(config, KvResidency::OnDemand);
+    let gemma = model("gemma");
+    let old = cache.allocate_blocks(4)?;
+    let mut parent = None;
+    for (token, block) in (0_u32..).zip(old.blocks()) {
+        parent = Some(cache.commit_prefix_block(&gemma, parent, *block, &[token])?);
+    }
+    let _released = cache.release_table(&old)?;
+    let live = cache.allocate_blocks(4)?;
+    assert_eq!(live.blocks(), [BlockId(4), BlockId(5), BlockId(6), BlockId(7)]);
+    let run = cache.allocate_blocks(3)?;
+    assert_eq!(run.blocks(), [BlockId(0), BlockId(1), BlockId(2)]);
+    Ok(())
+}

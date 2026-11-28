@@ -6,6 +6,9 @@
 use super::{BlockHash, BlockId, BlockTable, KvCache, KvResidency};
 use crate::error::{Result, RuntimeError};
 
+/// Evictions between looks for a free run in `evict_for_run`.
+const RUN_CHECK_EVICTIONS: usize = 64;
+
 impl KvCache {
     /// Allocates a block for a table ending at `after`, right after it when
     /// storage grows on demand and that block is free.
@@ -34,6 +37,7 @@ impl KvCache {
         self.ensure_free_blocks(count)?;
         self.reuse_resident_blocks(count)?;
         self.clear_after(after, count)?;
+        self.evict_for_run(count, after)?;
         let mut table = BlockTable::with_block_size(self.config.block_size);
         if let Some(start) = self.placement(count, after) {
             for id in (start..).take(count) {
@@ -103,6 +107,37 @@ impl KvCache {
                     let _released = self.evict_prefix(BlockHash(hash))?;
                 },
                 _ => break,
+            }
+        }
+        Ok(())
+    }
+
+    /// Evicts the oldest idle cached prefixes until `count` consecutive
+    /// blocks are free for a table ending at `after`, at most four times the
+    /// blocks it needs: a full cache gives back scattered blocks, and a table
+    /// made of them reads its pages through the page table. A cached
+    /// prefix's blocks were taken in a run, so the oldest free runs; the free
+    /// runs are looked for every so many evictions, not after each.
+    fn evict_for_run(&mut self, count: usize, after: Option<BlockId>) -> Result<()> {
+        if self.residency != KvResidency::OnDemand
+            || count < 2
+            || self.placement(count, after).is_some()
+        {
+            return Ok(());
+        }
+        let mut evicted = 0;
+        for hash in self.prefix.oldest_first() {
+            if evicted >= count.saturating_mul(4) {
+                break;
+            }
+            let Some(block) = self.prefix.peek(hash) else {
+                continue;
+            };
+            if self.block(block)?.ref_count == 1 && self.evict_prefix(hash)? {
+                evicted += 1;
+                if evicted % RUN_CHECK_EVICTIONS == 0 && self.placement(count, after).is_some() {
+                    break;
+                }
             }
         }
         Ok(())
