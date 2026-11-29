@@ -6,7 +6,7 @@
 //! one and the new one are briefly resident together; doubling keeps such
 //! copies rare.
 
-use super::{Arena, ArenaPages};
+use super::{Arena, ArenaPages, PagedArenaPool};
 use crate::engine::{Array, Error, Result, Stream};
 
 /// The fewest pages an arena grows by.
@@ -74,6 +74,34 @@ impl Arena {
             self.unbound_refs.resize(capacity, 0);
         }
         self.capacity = capacity;
+        Ok(true)
+    }
+}
+
+impl PagedArenaPool {
+    /// Whether layer arenas exist and every one holds `pages` pages: the
+    /// whole cache, which then takes any block's K/V without growing. An
+    /// arena grows to the blocks in use, so before that new K/V needs memory.
+    pub(crate) fn holds_pages(&self, pages: usize) -> Result<bool> {
+        let arenas = self
+            .arenas
+            .lock()
+            .map_err(|_| Error::InvalidModel("paged arena pool lock was poisoned".into()))?
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        if arenas.is_empty() {
+            return Ok(false);
+        }
+        for arena in arenas {
+            let capacity = arena
+                .lock()
+                .map_err(|_| Error::InvalidModel("paged arena lock was poisoned".into()))?
+                .capacity;
+            if capacity < pages {
+                return Ok(false);
+            }
+        }
         Ok(true)
     }
 }

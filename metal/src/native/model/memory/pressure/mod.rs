@@ -26,15 +26,21 @@ impl LoadedModel {
             .max(1))
     }
 
+    /// Whether every paged arena holds the whole configured cache.
+    pub(crate) fn whole_cache_resident(&self) -> Result<bool> {
+        let blocks = usize::try_from(self.stream.config().kv_cache.block_count)?;
+        Ok(self.stream.paged_arenas().holds_pages(blocks)?)
+    }
+
     pub(crate) fn prefill_memory_token_budgets(&self) -> Result<(usize, usize)> {
         let memory = memory_stats()?;
         // One token makes every sliding window look unbounded; a long-prompt
         // average charges windows once (Gemma: 225 KB/token at 1, 33 KB at 16k).
         let kv_bytes_per_token = self.kv_rate_bytes_per_token()?;
-        // Fixed-capacity arenas allocate once; once populated, all runtime
-        // blocks take K/V without allocating new arena buffers.
+        // Arenas grown to the whole cache take any block's K/V without
+        // allocating; before, new K/V grows them out of the headroom.
         let page_size = self.stream.config().kv_cache.block_size.max(1);
-        let reusable_tokens = if self.stream.paged_arenas().is_populated()? {
+        let reusable_tokens = if self.whole_cache_resident()? {
             (self.stream.config().kv_cache.block_count as usize).saturating_mul(page_size)
         } else {
             0
@@ -67,7 +73,7 @@ impl LoadedModel {
             return Ok(false);
         }
         let page_size = self.stream.config().kv_cache.block_size.max(1);
-        let reusable = if self.stream.paged_arenas().is_populated()? {
+        let reusable = if self.whole_cache_resident()? {
             (self.stream.config().kv_cache.block_count as usize).saturating_mul(page_size)
         } else {
             0
@@ -91,6 +97,75 @@ impl LoadedModel {
             "reclaimed unleased Metal prefixes before prefill"
         );
         Ok(true)
+    }
+}
+
+/// The reserve kept after a row of a prefilling cohort cached its snapshot:
+/// the cohort's activations are already resident, but its next chunk's
+/// command buffers still allocate.
+const ROW_RESERVE: usize = 1024 * 1024 * 1024;
+
+/// The reserve a prefill needs beside its K/V and recurrent state: a whole
+/// cohort's before it prefills, or a row's after one of its rows finished
+/// and cached its snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::native) enum PrefillReserve {
+    Cohort,
+    Row,
+}
+
+impl LoadedModel {
+    /// Evicts the oldest unleased prefixes until the headroom covers a
+    /// prefill of `rows` requests and `pending_tokens` tokens: the K/V its
+    /// tokens add while the arenas still grow, each request's recurrent
+    /// state, sized as a snapshot's, and the reserve: checked before a cohort
+    /// prefills and after each snapshot it caches, for its rows finish and
+    /// keep their snapshots while the others still prefill. A model with
+    /// recurrent state keeps up to a gigabyte of it per snapshot (Qwen3.8-27B),
+    /// which the K/V budget does not cover: kept, ten 16k-token snapshots ran
+    /// the GPU out of memory beside ten requests.
+    pub(crate) fn evict_prefixes_for_headroom(
+        &mut self,
+        rows: usize,
+        pending_tokens: usize,
+        reserve: PrefillReserve,
+    ) -> Result<bool> {
+        let groups = self.prefixes.group_count();
+        if groups == 0 {
+            return Ok(false);
+        }
+        let kv = if self.whole_cache_resident()? {
+            0
+        } else {
+            pending_tokens.saturating_mul(self.kv_rate_bytes_per_token()?)
+        };
+        let state = (self.prefixes.recurrent_bytes() / groups).saturating_mul(rows);
+        let mut evicted = false;
+        loop {
+            let memory = memory_stats()?;
+            let usable = usable_memory(memory);
+            let reserve = match reserve {
+                PrefillReserve::Cohort => prefill_reserve(usable),
+                PrefillReserve::Row => ROW_RESERVE,
+            };
+            let needed = kv.saturating_add(state).saturating_add(reserve);
+            if usable == 0 || usable.saturating_sub(memory.active) >= needed {
+                break;
+            }
+            if !self.prefixes.evict_oldest() {
+                break;
+            }
+            evicted = true;
+        }
+        if evicted {
+            clear_memory_cache()?;
+            tracing::debug!(
+                groups_before = groups,
+                groups_after = self.prefixes.group_count(),
+                "evicted Metal prefixes for prefill headroom"
+            );
+        }
+        Ok(evicted)
     }
 }
 

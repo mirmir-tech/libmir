@@ -16,7 +16,7 @@ impl Sequence {
         loaded.release_outgrown_arenas()?;
         state.position = tokens.len();
         let prefix_bytes = loaded
-            .prefix_snapshot_bytes(tokens.len())?
+            .estimated_prefix_bytes(tokens.len())?
             .checked_add(logits.byte_len()?)
             .ok_or(crate::engine::Error::ShapeOverflow)?;
         let _cached = crate::native::model::cache_prefix_snapshot(
@@ -29,6 +29,9 @@ impl Sequence {
             prefix_bytes,
             &loaded.stream,
         )?;
+        // Rows of one cohort keep finishing while others prefill.
+        let _evicted =
+            loaded.evict_prefixes_for_headroom(1, 0, crate::native::model::PrefillReserve::Row)?;
         let _reclaimed = LoadedModel::reclaim_prefill_allocator_cache()?;
         let model = loaded.execution.decoder()?;
         let output = diagnostics::measure(diagnostics::Stage::FirstToken, || {

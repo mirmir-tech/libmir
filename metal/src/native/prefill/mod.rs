@@ -102,7 +102,7 @@ impl LoadedModel {
             self.release_outgrown_arenas()?;
             state.position = tokens.len();
             let prefix_bytes = self
-                .prefix_snapshot_bytes(tokens.len())?
+                .estimated_prefix_bytes(tokens.len())?
                 .checked_add(logits.byte_len()?)
                 .ok_or(crate::engine::Error::ShapeOverflow)?;
             let _cached = super::model::cache_prefix_snapshot(

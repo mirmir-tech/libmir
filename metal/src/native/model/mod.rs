@@ -30,7 +30,7 @@ pub(super) mod recovery;
 #[cfg(test)]
 pub(super) use batch::profile::Profile as DecodeProfile;
 pub(super) use batch::{DecodeExecution, DecodeInput};
-pub(super) use memory::{cache_prefix_checkpoint, cache_prefix_snapshot};
+pub(super) use memory::{PrefillReserve, cache_prefix_checkpoint, cache_prefix_snapshot};
 use prefill::prefill_step;
 
 pub(super) const KV_CACHE_STEP: usize = 256;

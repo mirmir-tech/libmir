@@ -19,6 +19,7 @@ mod history;
 mod prefix;
 mod pressure;
 pub(in crate::native) use prefix::{cache_prefix_checkpoint, cache_prefix_snapshot};
+pub(in crate::native) use pressure::PrefillReserve;
 #[cfg(test)]
 mod tests;
 
@@ -113,26 +114,12 @@ impl LoadedModel {
         Ok(())
     }
 
+    /// K/V bytes of `tokens`: what a prefix snapshot of them is charged
+    /// against the prefix cache's budget. A snapshot of a model with
+    /// recurrent state holds that state beside; charged only its own pages,
+    /// a budget sized for whole caches kept two to three times the states
+    /// and ran Qwen3.8-27B out of GPU memory at 16k tokens and ten requests.
     pub(crate) fn estimated_prefix_bytes(&self, tokens: usize) -> Result<usize> {
-        self.cache_bytes(tokens, tokens)
-    }
-
-    /// Bytes a prefix snapshot of `tokens` holds of its own: windows and the
-    /// partial last page it copies, not the runtime blocks its pages live in.
-    pub(crate) fn prefix_snapshot_bytes(&self, tokens: usize) -> Result<usize> {
-        let page = self.stream.config().kv_cache.block_size.max(1);
-        self.cache_bytes(
-            tokens,
-            if tokens.is_multiple_of(page) {
-                0
-            } else {
-                page
-            },
-        )
-    }
-
-    /// K/V bytes of `tokens`, `paged` of them in pages.
-    fn cache_bytes(&self, tokens: usize, paged: usize) -> Result<usize> {
         let Some(contract) = self.info.contract.as_ref() else {
             return Ok(0);
         };
@@ -141,7 +128,7 @@ impl LoadedModel {
         let mut total = 0_usize;
         for entry in &layout.layers {
             let (shape, length) = match entry.kind {
-                architecture::LayerCacheKind::Paged { shape } => (shape, paged),
+                architecture::LayerCacheKind::Paged { shape } => (shape, tokens),
                 architecture::LayerCacheKind::Ring { shape, window, .. } => {
                     (shape, tokens.min(window.get()))
                 },

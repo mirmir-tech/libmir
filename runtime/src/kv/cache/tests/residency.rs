@@ -121,13 +121,13 @@ fn on_demand_tables_leave_the_next_cached_context() -> Result<()> {
     Ok(())
 }
 
-/// A full cache whose free blocks are scattered evicts the oldest idle
-/// prefix, taken in a run, for a table that needs a run.
+/// A cache whose free blocks below the resident ones are scattered evicts
+/// the oldest idle prefix, taken in a run, for a table that needs a run.
 #[test]
 fn a_full_on_demand_cache_frees_a_run_for_a_table() -> Result<()> {
     let config = CacheConfig {
         block_size: 1,
-        block_count: 8,
+        block_count: 16,
         dtype: KvCacheDType::Auto,
     };
     let mut cache = KvCache::with_residency(config, KvResidency::OnDemand);
@@ -142,5 +142,29 @@ fn a_full_on_demand_cache_frees_a_run_for_a_table() -> Result<()> {
     assert_eq!(live.blocks(), [BlockId(4), BlockId(5), BlockId(6), BlockId(7)]);
     let run = cache.allocate_blocks(3)?;
     assert_eq!(run.blocks(), [BlockId(0), BlockId(1), BlockId(2)]);
+    Ok(())
+}
+
+/// Past half the cache, storage grows for live requests only: a request
+/// takes the blocks of idle cached prefixes before a new one.
+#[test]
+fn past_half_the_cache_idle_prefixes_give_their_blocks_back() -> Result<()> {
+    let config = CacheConfig {
+        block_size: 1,
+        block_count: 8,
+        dtype: KvCacheDType::Auto,
+    };
+    let mut cache = KvCache::with_residency(config, KvResidency::OnDemand);
+    let gemma = model("gemma");
+    let first = cache.allocate_blocks(4)?;
+    let mut parent = None;
+    for (token, block) in (0_u32..).zip(first.blocks()) {
+        parent = Some(cache.commit_prefix_block(&gemma, parent, *block, &[token])?);
+    }
+    let _released = cache.release_table(&first)?;
+    // Four idle blocks, more than the live request needs: within half the
+    // cache it would keep them, past it it reuses them.
+    let next = cache.allocate_blocks(1)?;
+    assert!(next.blocks()[0].0 < 4, "{:?}", next.blocks());
     Ok(())
 }

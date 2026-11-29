@@ -7,7 +7,7 @@ use super::{BlockHash, BlockId, BlockTable, KvCache, KvResidency};
 use crate::error::{Result, RuntimeError};
 
 /// Evictions between looks for a free run in `evict_for_run`.
-const RUN_CHECK_EVICTIONS: usize = 64;
+pub(super) const RUN_CHECK_EVICTIONS: usize = 64;
 
 impl KvCache {
     /// Allocates a block for a table ending at `after`, right after it when

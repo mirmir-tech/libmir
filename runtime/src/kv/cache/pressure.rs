@@ -36,8 +36,11 @@ impl KvCache {
     /// prefixes until `count` consecutive blocks are free below the resident
     /// ones, while those prefixes hold more blocks than live requests:
     /// storage then grows for live requests and keeps cached prefixes as
-    /// large as them. A prefix's blocks were taken in a run, so evicting the
-    /// oldest frees runs.
+    /// large as them. Past half the cache, storage grows for live requests
+    /// only: kept beside them, idle prefixes grew Metal's arenas past what
+    /// the cache was sized for (Qwen3.8-27B ran out of GPU memory at 16k
+    /// tokens and ten requests). A prefix's blocks were taken in a run, so
+    /// evicting the oldest frees runs.
     pub(super) fn reuse_resident_blocks(&mut self, count: usize) -> Result<()> {
         if self.residency != KvResidency::OnDemand {
             return Ok(());
@@ -60,13 +63,17 @@ impl KvCache {
         let used = self.blocks.len() - self.free.len();
         let live = used - idle.len() + count;
         let mut cached = idle.len();
-        for hash in idle {
-            if cached <= live {
+        let past_half = self.resident.saturating_add(run) > self.config.block_count / 2;
+        for (evicted, hash) in idle.into_iter().enumerate() {
+            if !past_half && cached <= live {
                 break;
             }
             if self.evict_prefix(hash)? {
                 cached -= 1;
-                if self.run_below_resident(run).is_some() {
+                // Looked for every so many evictions, not after each.
+                if evicted % super::placement::RUN_CHECK_EVICTIONS == 0
+                    && self.run_below_resident(run).is_some()
+                {
                     break;
                 }
             }

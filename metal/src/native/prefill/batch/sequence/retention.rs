@@ -26,7 +26,7 @@ impl Sequence {
             .state
             .as_ref()
             .ok_or_else(|| Error::InvalidPrefillBatch("prefill sequence has no state".into()))?;
-        let bytes = loaded.prefix_snapshot_bytes(self.position)?;
+        let bytes = loaded.estimated_prefix_bytes(self.position)?;
         crate::native::model::cache_prefix_checkpoint(
             &mut loaded.prefixes,
             &loaded.info.manifest.id,
@@ -36,6 +36,8 @@ impl Sequence {
             bytes,
             &loaded.stream,
         )?;
+        let _evicted =
+            loaded.evict_prefixes_for_headroom(1, 0, crate::native::model::PrefillReserve::Row)?;
         self.next_checkpoint += 1;
         Ok(())
     }

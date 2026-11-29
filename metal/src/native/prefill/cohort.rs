@@ -62,7 +62,13 @@ impl MetalPrefillCohort {
             crate::engine::clear_memory_cache()?;
         }
         let pending = requests.iter().map(|request| request.prompt_tokens.len()).sum();
-        let pressure_evicted = hits > 0 && loaded.reclaim_unleased_prefixes_for_prefill(pending)?;
+        let headroom_evicted = loaded.evict_prefixes_for_headroom(
+            requests.len(),
+            pending,
+            crate::native::model::PrefillReserve::Cohort,
+        )?;
+        let pressure_evicted = headroom_evicted
+            || hits > 0 && loaded.reclaim_unleased_prefixes_for_prefill(pending)?;
         let evicted = initially_evicted || pressure_evicted;
         tracing::debug!(
             model = %model_id,

@@ -39,9 +39,9 @@ impl LoadedModel {
         memory: MemoryStats,
         prefill_tokens: usize,
     ) -> Result<()> {
-        // Fixed-capacity arenas allocate once; subsequent prefills reuse their
-        // resident physical pages.
-        let pending_tokens = if self.stream.paged_arenas().is_populated()? {
+        // Arenas grown to the whole cache take a prefill's K/V in place;
+        // before, it grows them.
+        let pending_tokens = if self.whole_cache_resident()? {
             0
         } else {
             prefill_tokens

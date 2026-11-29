@@ -127,15 +127,6 @@ impl PagedArenaPool {
         Ok(arena)
     }
 
-    /// Whether at least one layer arena has already been allocated.
-    pub(crate) fn is_populated(&self) -> Result<bool> {
-        let arenas = self
-            .arenas
-            .lock()
-            .map_err(|_| Error::InvalidModel("paged arena pool lock was poisoned".into()))?;
-        Ok(!arenas.is_empty())
-    }
-
     pub(crate) fn detach_evaluated_graphs(&self, stream: &Stream) -> Result<()> {
         let arenas = {
             let arenas = self
