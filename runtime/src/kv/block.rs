@@ -9,8 +9,6 @@ pub struct KvBlock {
     pub id: BlockId,
     pub ref_count: u32,
     pub hash: Option<[u8; 32]>,
-    /// The hash of the cached block this one continues, when cached.
-    pub parent: Option<[u8; 32]>,
     pub token_count: usize,
     is_free: bool,
 }
@@ -22,7 +20,6 @@ impl KvBlock {
             id,
             ref_count: 0,
             hash: None,
-            parent: None,
             token_count: 0,
             is_free: true,
         }
@@ -36,7 +33,6 @@ impl KvBlock {
     pub fn reset(&mut self) {
         self.ref_count = 0;
         self.hash = None;
-        self.parent = None;
         self.token_count = 0;
         self.is_free = true;
     }

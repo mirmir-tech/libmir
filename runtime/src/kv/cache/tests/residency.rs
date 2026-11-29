@@ -64,60 +64,31 @@ fn on_demand_tables_stay_consecutive() -> Result<()> {
     Ok(())
 }
 
-/// A request diverging from a cached prompt after a shared prefix takes the
-/// blocks right after that prefix, evicting the cached continuation it did
-/// not match, so its table stays one run.
+/// A short prompt diverging from a long cached one after their shared prefix
+/// leaves the long prompt's cached continuation for its next request: the
+/// short one's blocks go elsewhere, even as a second run.
 #[test]
-fn on_demand_tables_continue_over_a_diverged_cached_tail() -> Result<()> {
+fn a_short_prompt_leaves_a_long_prompts_continuation_cached() -> Result<()> {
     let config = CacheConfig {
         block_size: 1,
-        block_count: 16,
+        block_count: 32,
         dtype: KvCacheDType::Auto,
     };
     let mut cache = KvCache::with_residency(config, KvResidency::OnDemand);
     let gemma = model("gemma");
-    let first = cache.allocate_blocks(4)?;
+    let long = cache.allocate_blocks(6)?;
     let mut parent = None;
-    for (token, block) in (0_u32..).zip(first.blocks()) {
+    for (token, block) in (0_u32..).zip(long.blocks()) {
         parent = Some(cache.commit_prefix_block(&gemma, parent, *block, &[token])?);
     }
-    let _released = cache.release_table(&first)?;
-    for block in &first.blocks()[..2] {
+    let _released = cache.release_table(&long)?;
+    for block in &long.blocks()[..2] {
         cache.retain(*block)?;
     }
-    let tail = cache.allocate_blocks_after(2, Some(BlockId(1)))?;
-    assert_eq!(tail.blocks(), [BlockId(2), BlockId(3)]);
-    assert_eq!(cache.stats().cached_prefixes, 2);
-    Ok(())
-}
-
-/// A request extending one cached context leaves the next context, cached
-/// right after it, for the request that matches it.
-#[test]
-fn on_demand_tables_leave_the_next_cached_context() -> Result<()> {
-    let config = CacheConfig {
-        block_size: 1,
-        block_count: 16,
-        dtype: KvCacheDType::Auto,
-    };
-    let mut cache = KvCache::with_residency(config, KvResidency::OnDemand);
-    let gemma = model("gemma");
-    let first = cache.allocate_blocks(2)?;
-    let second = cache.allocate_blocks(2)?;
-    for (salt, table) in [(0_u32, &first), (10, &second)] {
-        let mut parent = None;
-        for (token, block) in (salt..).zip(table.blocks()) {
-            parent = Some(cache.commit_prefix_block(&gemma, parent, *block, &[token])?);
-        }
-    }
-    let _released = cache.release_table(&first)?;
-    let _released = cache.release_table(&second)?;
-    for block in first.blocks() {
-        cache.retain(*block)?;
-    }
-    let tail = cache.allocate_blocks_after(1, Some(BlockId(1)))?;
-    assert_ne!(tail.blocks(), [BlockId(2)]);
-    assert_eq!(cache.stats().cached_prefixes, 4);
+    let short = cache.allocate_blocks_after(2, Some(BlockId(1)))?;
+    assert!(short.blocks().iter().all(|block| block.0 >= 6), "{:?}", short.blocks());
+    let probe = cache.probe_prefix(&gemma, &[0, 1, 2, 3, 4, 5]);
+    assert_eq!(probe.cached_tokens, 6);
     Ok(())
 }
 

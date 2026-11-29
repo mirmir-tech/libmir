@@ -3,7 +3,7 @@
 //! blocks are consecutive, so a table grows right after its last block, or
 //! takes the first run of free blocks long enough, before scattered ones.
 
-use super::{BlockHash, BlockId, BlockTable, KvCache, KvResidency};
+use super::{BlockId, BlockTable, KvCache, KvResidency};
 use crate::error::{Result, RuntimeError};
 
 /// Evictions between looks for a free run in `evict_for_run`.
@@ -15,7 +15,6 @@ impl KvCache {
     pub fn allocate_after(&mut self, after: Option<BlockId>) -> Result<BlockId> {
         self.ensure_free_blocks(1)?;
         self.reuse_resident_blocks(1)?;
-        self.clear_after(after, 1)?;
         if let Some(start) = self.placement(1, after) {
             return self.take(BlockId(start));
         }
@@ -36,7 +35,6 @@ impl KvCache {
     ) -> Result<BlockTable> {
         self.ensure_free_blocks(count)?;
         self.reuse_resident_blocks(count)?;
-        self.clear_after(after, count)?;
         self.evict_for_run(count, after)?;
         let mut table = BlockTable::with_block_size(self.config.block_size);
         if let Some(start) = self.placement(count, after) {
@@ -78,38 +76,6 @@ impl KvCache {
             return Some(start);
         }
         free_run(self.resident).then_some(self.resident)
-    }
-
-    /// Evicts the idle cached continuation of the table's last block, `after`,
-    /// among the `count` blocks right after it. The table this request
-    /// extends matched `after` but not its continuation: the rest of a prompt
-    /// it diverged from, such as the previous request's tail and answer after
-    /// a shared context, which kept splits its table in two runs. Another
-    /// prefix there, another context perhaps, stays cached.
-    fn clear_after(&mut self, after: Option<BlockId>, count: usize) -> Result<()> {
-        if self.residency != KvResidency::OnDemand {
-            return Ok(());
-        }
-        let Some(after) = after else {
-            return Ok(());
-        };
-        let Some(mut parent) = self.block(after)?.hash else {
-            return Ok(());
-        };
-        for id in (after.0.saturating_add(1)..self.config.block_count).take(count) {
-            let block = self.block(BlockId(id))?;
-            if block.is_free() {
-                continue;
-            }
-            match (block.hash, block.parent) {
-                (Some(hash), Some(continued)) if continued == parent && block.ref_count == 1 => {
-                    parent = hash;
-                    let _released = self.evict_prefix(BlockHash(hash))?;
-                },
-                _ => break,
-            }
-        }
-        Ok(())
     }
 
     /// Evicts the oldest idle cached prefixes until `count` consecutive
