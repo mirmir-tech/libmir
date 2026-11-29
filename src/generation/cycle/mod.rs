@@ -125,10 +125,12 @@ impl CycleRecovery {
         matches!(self.state, RecoveryState::Disabled | RecoveryState::Watching { .. })
     }
 
+    /// The logits a step returns. A forced exit takes host logits too: with
+    /// none, a backend choosing the token on the device may decode the step
+    /// after it with its own choice before the exit token reaches it.
     pub(super) fn sampling(&self, normal: SamplingLogits) -> SamplingLogits {
         match self.state {
-            RecoveryState::Active(_) => SamplingLogits::Full,
-            RecoveryState::Exiting(_) => SamplingLogits::None,
+            RecoveryState::Active(_) | RecoveryState::Exiting(_) => SamplingLogits::Full,
             RecoveryState::Disabled | RecoveryState::Watching { .. } => normal,
         }
     }

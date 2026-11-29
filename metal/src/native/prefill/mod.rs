@@ -184,6 +184,9 @@ pub(in crate::native) fn resume(
     if !blocks.is_empty() {
         state.cache.bind_blocks(blocks, None, &loaded.stream)?;
         state.cache.restore_tails(&loaded.stream)?;
+        // Every layer's copy is scheduled now: a prefill evaluated in layer
+        // segments detaches the arenas of layers it has not reached.
+        loaded.stream.eval_many_with_paged_arenas(&[])?;
     }
     Ok((state, logits))
 }
