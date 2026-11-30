@@ -54,6 +54,7 @@ fn exercise(path: String) -> Result<()> {
             prompt_tokens: (0..32).map(|i| i % 16).collect(),
             cache_checkpoints: Vec::new(),
             block_table: BlockTable::with_block_size(16),
+            block_moves: Vec::new(),
             cached_tokens: 0,
             generation_tokens: None,
             sampling_logits: SamplingLogits::None,

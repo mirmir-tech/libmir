@@ -54,6 +54,7 @@ fn request_with_blocks(
         prompt_tokens: (0..64).map(|i| (i + seed) % 64).collect(),
         cache_checkpoints: Vec::new(),
         block_table,
+        block_moves: Vec::new(),
         cached_tokens: if use_runtime_blocks && hit {
             64
         } else {

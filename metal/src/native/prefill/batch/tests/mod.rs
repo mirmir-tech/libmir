@@ -6,6 +6,7 @@ mod lifecycle;
 mod materialization;
 mod parity;
 mod recovery;
+mod relocation;
 mod repeat;
 mod router;
 mod terminal;
@@ -39,6 +40,7 @@ fn preserves_cohort_positions_with_remainder_and_finishes_tiny_budgets() -> Resu
                     prompt_tokens: (0..64u32).map(|index| (index + row) % 64).collect(),
                     cache_checkpoints: Vec::new(),
                     block_table: BlockTable::with_block_size(16),
+                    block_moves: Vec::new(),
                     cached_tokens: 0,
                     generation_tokens: None,
                     sampling_logits: SamplingLogits::None,

@@ -101,6 +101,7 @@ fn wave(model: &mut LoadedModel, seeds: &[u32], cached: bool) -> Result<Vec<Deco
             } else {
                 BlockTable::with_block_size(16)
             },
+            block_moves: Vec::new(),
             cached_tokens: if use_runtime_blocks && cached {
                 32
             } else {

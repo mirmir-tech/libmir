@@ -113,6 +113,7 @@ fn prefill_and_decode(
         prompt_tokens: prompt.to_vec(),
         cache_checkpoints: checkpoints.to_vec(),
         block_table,
+        block_moves: Vec::new(),
         cached_tokens,
         generation_tokens: None,
         sampling_logits: SamplingLogits::Full,

@@ -47,6 +47,12 @@ impl PrefixCache {
         None
     }
 
+    /// Points `hash` at `block`, keeping its place in the recency order:
+    /// the block's K/V moved, the prefix did not.
+    pub fn relocate(&mut self, hash: BlockHash, block: BlockId) -> bool {
+        self.blocks.get_mut(&hash).map(|entry| entry.block = block).is_some()
+    }
+
     #[must_use]
     pub fn peek(&self, hash: BlockHash) -> Option<BlockId> {
         self.blocks.get(&hash).map(|entry| entry.block)

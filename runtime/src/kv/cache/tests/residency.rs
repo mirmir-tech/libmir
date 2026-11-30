@@ -139,3 +139,40 @@ fn past_half_the_cache_idle_prefixes_give_their_blocks_back() -> Result<()> {
     assert!(next.blocks()[0].0 < 4, "{:?}", next.blocks());
     Ok(())
 }
+
+/// A short prompt resuming a long cached one's prefix moves the long one's
+/// cached continuation instead of dropping it: its table continues in one
+/// run, the long prompt stays cached in full at the moved blocks, and the
+/// moves name what the backend copies.
+#[test]
+fn a_short_prompt_moves_a_long_prompts_continuation_out_of_its_way() -> Result<()> {
+    let config = CacheConfig {
+        block_size: 1,
+        block_count: 32,
+        dtype: KvCacheDType::Auto,
+    };
+    let mut cache = KvCache::with_residency(config, KvResidency::OnDemand);
+    let gemma = model("gemma");
+    let long = cache.allocate_blocks(6)?;
+    let mut parent = None;
+    for (token, block) in (0_u32..).zip(long.blocks()) {
+        parent = Some(cache.commit_prefix_block(&gemma, parent, *block, &[token])?);
+    }
+    let _released = cache.release_table(&long)?;
+    for block in &long.blocks()[..2] {
+        cache.retain(*block)?;
+    }
+    let (short, moves) = cache.allocate_blocks_relocating(2, Some(BlockId(1)))?;
+    assert_eq!(short.blocks(), [BlockId(2), BlockId(3)]);
+    assert_eq!(
+        moves,
+        [
+            BlockMove { from: BlockId(2), to: BlockId(6) },
+            BlockMove { from: BlockId(3), to: BlockId(7) },
+        ]
+    );
+    let probe = cache.probe_prefix(&gemma, &[0, 1, 2, 3, 4, 5]);
+    assert_eq!(probe.cached_tokens, 6);
+    assert_eq!(probe.cached_blocks[2..4], [BlockId(6), BlockId(7)]);
+    Ok(())
+}

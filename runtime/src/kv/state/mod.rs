@@ -1,7 +1,7 @@
 use foundation::model::ModelId;
 use uuid::Uuid;
 
-use super::{BlockHash, BlockId, BlockTable, KvCache, KvWritePlan};
+use super::{BlockHash, BlockId, BlockMove, BlockTable, KvCache, KvWritePlan};
 use crate::error::{Result, RuntimeError};
 
 mod prefill;
@@ -16,6 +16,9 @@ pub struct KvSessionState {
     committed_blocks: usize,
     last_hash: Option<BlockHash>,
     prefix_cacheable: bool,
+    /// Cached blocks the last prefill allocation moved out of the table's
+    /// way, for the backend to copy before the prefill writes.
+    block_moves: Vec<BlockMove>,
 }
 
 #[derive(Debug, Clone)]
@@ -77,7 +80,14 @@ impl KvSessionState {
             committed_blocks: 0,
             last_hash: None,
             prefix_cacheable: true,
+            block_moves: Vec::new(),
         }
+    }
+
+    /// The cached blocks the last prefill allocation moved, which the
+    /// backend copies before that prefill writes its blocks.
+    pub fn take_block_moves(&mut self) -> Vec<BlockMove> {
+        std::mem::take(&mut self.block_moves)
     }
 
     pub fn append_decode(

@@ -13,6 +13,7 @@ fn request(model: &LoadedModel, length: usize) -> PrefillRequest {
         prompt_tokens: (0..length).map(|i| u32::try_from(i % 64).unwrap_or_default()).collect(),
         cache_checkpoints: Vec::new(),
         block_table: BlockTable::with_block_size(16),
+        block_moves: Vec::new(),
         cached_tokens: 0,
         generation_tokens: None,
         sampling_logits: SamplingLogits::None,

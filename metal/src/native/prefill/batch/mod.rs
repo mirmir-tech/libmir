@@ -89,6 +89,7 @@ impl MetalPrefillBatch {
             .enumerate()
             .map(|(row, (request, execution_sampling))| {
                 let preparing = Instant::now();
+                loaded.move_blocks(&request.block_moves)?;
                 let restored = restore_prefix(loaded, &request, leased.next())?;
                 let mut sequence = Sequence::prepare(
                     loaded,

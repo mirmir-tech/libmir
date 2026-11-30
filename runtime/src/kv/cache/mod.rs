@@ -6,10 +6,12 @@ use crate::error::{Result, RuntimeError};
 mod placement;
 mod pressure;
 mod probe;
+mod relocation;
 #[cfg(test)]
 mod tests;
 mod types;
 
+pub use relocation::BlockMove;
 pub use types::{
     BlockAllocation, CacheConfig, CacheCounters, CacheStats, KvResidency,
     PREFIX_CHECKPOINT_PAGE_DIVISOR,

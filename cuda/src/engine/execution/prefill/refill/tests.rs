@@ -15,6 +15,7 @@ fn request(session_id: uuid::Uuid) -> PrefillRequest {
         prompt_tokens: vec![1; 128],
         cache_checkpoints: vec![],
         block_table: BlockTable::with_block_size(16),
+        block_moves: Vec::new(),
         cached_tokens: 0,
         generation_tokens: None,
         sampling_logits: SamplingLogits::None,

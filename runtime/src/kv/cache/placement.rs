@@ -3,7 +3,7 @@
 //! blocks are consecutive, so a table grows right after its last block, or
 //! takes the first run of free blocks long enough, before scattered ones.
 
-use super::{BlockId, BlockTable, KvCache, KvResidency};
+use super::{BlockId, BlockMove, BlockTable, KvCache, KvResidency};
 use crate::error::{Result, RuntimeError};
 
 /// Evictions between looks for a free run in `evict_for_run`.
@@ -35,6 +35,24 @@ impl KvCache {
     ) -> Result<BlockTable> {
         self.ensure_free_blocks(count)?;
         self.reuse_resident_blocks(count)?;
+        self.take_blocks_after(count, after)
+    }
+
+    /// [`Self::allocate_blocks_after`], first moving the idle cached blocks
+    /// right after `after` out of the table's way (`relocation`): the moves
+    /// the backend applies before the table's K/V is written.
+    pub(crate) fn allocate_blocks_relocating(
+        &mut self,
+        count: usize,
+        after: Option<BlockId>,
+    ) -> Result<(BlockTable, Vec<BlockMove>)> {
+        self.ensure_free_blocks(count)?;
+        self.reuse_resident_blocks(count)?;
+        let moves = self.relocate_after(after, count)?;
+        Ok((self.take_blocks_after(count, after)?, moves))
+    }
+
+    fn take_blocks_after(&mut self, count: usize, after: Option<BlockId>) -> Result<BlockTable> {
         self.evict_for_run(count, after)?;
         let mut table = BlockTable::with_block_size(self.config.block_size);
         if let Some(start) = self.placement(count, after) {

@@ -30,6 +30,7 @@ impl Engine {
                 prompt_tokens: prompt_tokens.to_vec(),
                 cache_checkpoints: cache_checkpoints.to_vec(),
                 block_table: block_table.clone(),
+                block_moves: Vec::new(),
                 cached_tokens,
                 generation_tokens: None,
                 sampling_logits: sampling,

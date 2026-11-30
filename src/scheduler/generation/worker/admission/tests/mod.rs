@@ -209,6 +209,7 @@ fn pending(
             prompt_tokens: vec![0; 100_000],
             cache_checkpoints: Vec::new(),
             block_table: BlockTable::with_block_size(16),
+            block_moves: Vec::new(),
             cached_tokens,
             generation_tokens: None,
             sampling_logits: SamplingLogits::None,

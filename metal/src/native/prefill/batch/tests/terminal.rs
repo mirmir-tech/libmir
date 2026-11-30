@@ -210,6 +210,7 @@ fn terminal_prefill_batch_respects_budget_and_completes_scalar_row() -> Result<(
                 prompt_tokens: (0..31).collect(),
                 cache_checkpoints: vec![16],
                 block_table: BlockTable::with_block_size(16),
+                block_moves: Vec::new(),
                 cached_tokens: 0,
                 generation_tokens: None,
                 sampling_logits: SamplingLogits::None,

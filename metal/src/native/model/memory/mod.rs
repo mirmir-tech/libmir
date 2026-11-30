@@ -16,6 +16,7 @@ const PACKED_PREFILL_MINIMUM_RESERVE: usize = 2 * 1024 * 1024 * 1024;
 const PACKED_PREFILL_WORKSPACE_COPIES: usize = 8;
 
 mod history;
+mod moves;
 mod prefix;
 mod pressure;
 pub(in crate::native) use prefix::{cache_prefix_checkpoint, cache_prefix_snapshot};

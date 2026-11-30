@@ -10,6 +10,7 @@ use crate::engine::{Array, Error, KvPageFormat, Result, Stream};
 
 mod growth;
 mod key;
+mod moves;
 pub(super) use growth::target as growth_target;
 pub(super) use key::ArenaKey;
 

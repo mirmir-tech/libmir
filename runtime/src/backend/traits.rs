@@ -105,6 +105,9 @@ pub struct PrefillRequest {
     pub prompt_tokens: Vec<u32>,
     pub cache_checkpoints: Vec<usize>,
     pub block_table: BlockTable,
+    /// Cached blocks the runtime moved out of the table's way, whose K/V the
+    /// backend copies from `from` to `to` before the prefill writes.
+    pub block_moves: Vec<crate::kv::BlockMove>,
     pub cached_tokens: usize,
     /// Maximum generated tokens, including the first prefill prediction;
     /// unknown for raw prefill.
