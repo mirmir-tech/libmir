@@ -48,13 +48,22 @@ impl KvCache {
                 _ => return Ok(Vec::new()),
             }
         }
-        let targets = self
-            .free
-            .iter()
-            .copied()
-            .filter(|id| !(start..end).contains(&id.0))
-            .take(cached.len())
-            .collect::<Vec<_>>();
+        // The moved blocks keep one run where a free run outside the table's
+        // takes them: scattered, their prefix reads its pages through its
+        // page table when its own request resumes it.
+        let run = u32::try_from(cached.len()).ok().and_then(|moved| {
+            self.placement(cached.len(), None)
+                .filter(|&first| first.saturating_add(moved) <= start || first >= end)
+                .map(|first| (first..first + moved).map(BlockId).collect::<Vec<_>>())
+        });
+        let targets = run.unwrap_or_else(|| {
+            self.free
+                .iter()
+                .copied()
+                .filter(|id| !(start..end).contains(&id.0))
+                .take(cached.len())
+                .collect()
+        });
         if targets.len() < cached.len() {
             return Ok(Vec::new());
         }

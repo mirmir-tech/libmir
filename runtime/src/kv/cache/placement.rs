@@ -9,6 +9,12 @@ use crate::error::{Result, RuntimeError};
 /// Evictions between looks for a free run in `evict_for_run`.
 pub(super) const RUN_CHECK_EVICTIONS: usize = 64;
 
+/// The share of a new run left free after the run before it.
+const CONTINUATION_ROOM_DIVISOR: u32 = 8;
+
+/// The fewest tokens a new run holds for room to be left before it.
+const CONTINUATION_ROOM_MIN_TOKENS: usize = 24_576;
+
 impl KvCache {
     /// Allocates a block for a table ending at `after`, right after it when
     /// storage grows on demand and that block is free.
@@ -93,7 +99,21 @@ impl KvCache {
         if let Some(start) = self.run_below_resident(count) {
             return Some(start);
         }
-        free_run(self.resident).then_some(self.resident)
+        // A long new run leaves room after the one before it, so that table
+        // can continue in one run: a resumed context grows past its cached
+        // blocks, and decoding grows every table. Reading a long context's
+        // scattered pages costs more than the room, which grows the arenas.
+        let long = usize::try_from(count).map_or(true, |count| {
+            count.saturating_mul(self.config.block_size) >= CONTINUATION_ROOM_MIN_TOKENS
+        });
+        let gap = if self.resident == 0 || !long {
+            0
+        } else {
+            count / CONTINUATION_ROOM_DIVISOR
+        };
+        [self.resident.saturating_add(gap), self.resident]
+            .into_iter()
+            .find(|&start| free_run(start))
     }
 
     /// Evicts the oldest idle cached prefixes until `count` consecutive

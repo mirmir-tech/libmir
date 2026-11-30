@@ -176,3 +176,23 @@ fn a_short_prompt_moves_a_long_prompts_continuation_out_of_its_way() -> Result<(
     assert_eq!(probe.cached_blocks[2..4], [BlockId(6), BlockId(7)]);
     Ok(())
 }
+
+/// A long new run leaves room after the run before it for that table to
+/// continue in one run; a short one takes the blocks right after it.
+#[test]
+fn a_long_run_leaves_room_for_the_one_before_it() -> Result<()> {
+    let config = CacheConfig {
+        block_size: 4096,
+        block_count: 64,
+        dtype: KvCacheDType::Auto,
+    };
+    let mut cache = KvCache::with_residency(config, KvResidency::OnDemand);
+    let first = cache.allocate_blocks(16)?;
+    let second = cache.allocate_blocks(16)?;
+    assert_eq!(second.blocks().first(), Some(&BlockId(18)));
+    let continued = cache.allocate_blocks_after(2, first.blocks().last().copied())?;
+    assert_eq!(continued.blocks(), [BlockId(16), BlockId(17)]);
+    let short = cache.allocate_blocks(2)?;
+    assert_eq!(short.blocks(), [BlockId(34), BlockId(35)]);
+    Ok(())
+}

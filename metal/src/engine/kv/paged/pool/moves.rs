@@ -23,15 +23,19 @@ fn runs(moves: &[BlockMove]) -> Vec<(usize, usize, usize)> {
     runs
 }
 
+/// Copies each run's pages within `array`. The pages are gathered into
+/// their own buffer, not sliced: a slice shares the arena's buffer, and the
+/// update would then copy the whole arena instead of writing it in place.
 fn copy(array: &Array, runs: &[(usize, usize, usize)], stream: &Stream) -> Result<Array> {
     let dimensions = array.native().shape()?.dimensions().to_vec();
     let mut copied = Array::from_native(array.native().clone())?;
     for &(from, to, pages) in runs {
+        let first = u32::try_from(from)?;
+        let indices = (first..first + u32::try_from(pages)?).collect::<Vec<_>>();
+        let indices = Array::from_u32(&indices, &[i32::try_from(pages)?])?;
+        let source = copied.take(&indices, 1, stream)?;
         let mut start = vec![0; dimensions.len()];
         let mut stop = dimensions.clone();
-        start[1] = from;
-        stop[1] = from + pages;
-        let source = copied.slice(&start, &stop, stream)?;
         start[1] = to;
         stop[1] = to + pages;
         copied = copied.slice_update(&source, &start, &stop, stream)?;
