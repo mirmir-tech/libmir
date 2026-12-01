@@ -112,6 +112,8 @@ pub(super) fn start(
                 session,
                 token: greedy_token(&output.output)?,
                 sampling: SamplingLogits::None,
+                speculation: None,
+                blocks: Vec::new(),
             },
         )]);
     }
@@ -128,6 +130,7 @@ pub(super) fn start(
                     prompt_tokens: prompt.clone(),
                     cache_checkpoints: Vec::new(),
                     block_table: BlockTable::with_block_size(16),
+                    block_moves: Vec::new(),
                     cached_tokens: 0,
                     generation_tokens: None,
                     sampling_logits: SamplingLogits::None,
@@ -159,6 +162,8 @@ pub(super) fn start(
                             session: finished.request.session_id,
                             token: greedy_token(&finished.native.output)?,
                             sampling: SamplingLogits::None,
+                            speculation: None,
+                            blocks: Vec::new(),
                         },
                     ))
                 })

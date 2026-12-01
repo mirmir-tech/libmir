@@ -1,4 +1,6 @@
+use architecture::CacheLayout;
 use models::layout::DecoderConfig;
+use runtime::kv::CacheConfig;
 
 use super::layer::DecoderLayerTemplate;
 use crate::{
@@ -6,7 +8,10 @@ use crate::{
     Result,
     backend::{
         linear::CheckpointProjectionWeight,
-        model::boundary::{ModelEmbeddingTemplate, ModelOutputHeadTemplate},
+        model::{
+            boundary::{ModelEmbeddingTemplate, ModelOutputHeadTemplate},
+            per_layer::PerLayerInputsTemplate,
+        },
     },
 };
 
@@ -16,21 +21,26 @@ mod instantiate;
 pub struct CudaMoeModelTemplate {
     backend: CudaBackend,
     decoder: DecoderConfig,
+    cache_layout: CacheLayout,
+    cache: CacheConfig,
     embedding: ModelEmbeddingTemplate,
     final_norm: CudaTensor,
     output_head: ModelOutputHeadTemplate,
     layers: Vec<DecoderLayerTemplate>,
-    logit_softcap: Option<f32>,
+    logit_shaping: Option<crate::kernels::LogitShaping>,
+    per_layer_inputs: Option<PerLayerInputsTemplate>,
 }
 
 impl CudaMoeModelTemplate {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         backend: &CudaBackend,
         decoder: DecoderConfig,
+        cache_layout: CacheLayout,
         embedding_scale: f32,
-        embedding: CudaTensor,
+        embedding: CheckpointProjectionWeight,
         final_norm: CudaTensor,
-        output_head: CudaTensor,
+        output_head: CheckpointProjectionWeight,
         layers: Vec<DecodeMoeLayerTemplate>,
     ) -> Result<Self> {
         let layers = layers
@@ -38,19 +48,16 @@ impl CudaMoeModelTemplate {
             .map(|layer| DecoderLayerTemplate::Moe(Box::new(layer)))
             .collect();
         Self::new_layers(
-            backend,
-            decoder,
-            CheckpointProjectionWeight::Dense(embedding),
-            final_norm,
-            CheckpointProjectionWeight::Dense(output_head),
-            layers,
+            backend, decoder, cache_layout, embedding, final_norm, output_head, layers,
             embedding_scale,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_dense_bound(
         backend: &CudaBackend,
         decoder: DecoderConfig,
+        cache_layout: CacheLayout,
         embedding_scale: f32,
         embedding: CheckpointProjectionWeight,
         final_norm: CudaTensor,
@@ -62,13 +69,16 @@ impl CudaMoeModelTemplate {
             .map(|layer| DecoderLayerTemplate::Dense(Box::new(layer)))
             .collect();
         Self::new_layers(
-            backend, decoder, embedding, final_norm, output_head, layers, embedding_scale,
+            backend, decoder, cache_layout, embedding, final_norm, output_head, layers,
+            embedding_scale,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn new_layers(
         backend: &CudaBackend,
         decoder: DecoderConfig,
+        cache_layout: CacheLayout,
         embedding: CheckpointProjectionWeight,
         final_norm: CudaTensor,
         output_head: CheckpointProjectionWeight,
@@ -76,6 +86,10 @@ impl CudaMoeModelTemplate {
         embedding_scale: f32,
     ) -> Result<Self> {
         validate(&decoder, &final_norm, &layers)?;
+        let cache = layers
+            .first()
+            .map(|layer| layer.attention().cache.cache)
+            .ok_or(Error::InvalidPagedKv("decoder has no layers"))?;
         let embedding = ModelEmbeddingTemplate::new(
             embedding,
             decoder.vocab_size,
@@ -88,19 +102,28 @@ impl CudaMoeModelTemplate {
             decoder.hidden_size,
             decoder.vocab_size,
         )?;
-        let logit_softcap = decoder
-            .final_logit_softcapping
-            .map(|value| value.to_string().parse())
-            .transpose()?;
+        let logit_shaping = crate::kernels::LogitShaping::new(
+            decoder.logits_divisor,
+            decoder.final_logit_softcapping,
+        )?;
         Ok(Self {
             backend: backend.clone(),
             decoder,
+            cache_layout,
+            cache,
             embedding,
             final_norm,
             output_head,
             layers,
-            logit_softcap,
+            logit_shaping,
+            per_layer_inputs: None,
         })
+    }
+
+    /// Gives every layer its per-layer input (Gemma 4's E models).
+    pub(crate) fn with_per_layer_inputs(mut self, inputs: Option<PerLayerInputsTemplate>) -> Self {
+        self.per_layer_inputs = inputs;
+        self
     }
 
     #[must_use]
@@ -108,12 +131,14 @@ impl CudaMoeModelTemplate {
         &self.decoder
     }
 
+    /// One cache per layer; a layer reading an earlier layer's keys and
+    /// values shares that layer's pages.
     pub(crate) fn allocate_shared_kv(&self) -> Result<Vec<PagedKvCache>> {
-        self.layers
-            .iter()
-            .map(|layer| {
-                let attention = layer.attention();
-                self.backend.prepare_paged_kv(attention.layer, attention.cache)
+        self.backend
+            .allocate_cache_layout(&self.cache_layout, self.cache, 1, false)?
+            .into_iter()
+            .map(|cache| {
+                cache.ok_or(Error::InvalidPagedKv("decoder layer requires a paged K/V cache"))
             })
             .collect()
     }
@@ -124,7 +149,12 @@ fn validate(
     final_norm: &CudaTensor,
     layers: &[DecoderLayerTemplate],
 ) -> Result<()> {
-    if final_norm.shape() != [decoder.hidden_size]
+    // The final norm follows the first layer's formula (a biased LayerNorm
+    // packs its bias after the weight).
+    let norm = layers.first().map_or(decoder.hidden_size, |layer| {
+        layer.attention().stream_norm.weight_len(decoder.hidden_size)
+    });
+    if final_norm.shape() != [norm]
         || layers.len() != decoder.num_hidden_layers
         || layers.iter().enumerate().any(|(index, layer)| {
             layer.attention().layer != index || layer.attention().hidden_size != decoder.hidden_size

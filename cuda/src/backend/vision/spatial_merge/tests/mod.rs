@@ -13,9 +13,12 @@ use models::{
 };
 
 use super::CudaSpatialMergeVisionTower;
-use crate::{CudaConfig, Result, backend::CudaBackend, checkpoint::load_vision_tensors};
+use crate::{
+    CudaConfig, Result, backend::CudaBackend, checkpoint::load_vision_tensors_with_inline,
+};
 
 #[test]
+#[ignore = "requires an idle CUDA device; measures the shared driver memory pool"]
 fn executes_a_complete_synthetic_spatial_merge_tower() -> Result<()> {
     let path =
         std::env::temp_dir().join(format!("libmir-cuda-spatial-merge-{}.bin", std::process::id()));
@@ -49,10 +52,11 @@ fn records_a_real_spatial_merge_tower_output() -> Result<()> {
     let image = processor.preprocess_rgb(&comparison_rgb()?, 64, 64)?;
     let backend = CudaBackend::new(CudaConfig::default())?;
     let catalog = TensorCatalog::from_layout(&layout)?;
-    let tensors = load_vision_tensors(
+    let tensors = load_vision_tensors_with_inline(
         &backend,
         &VisionConfig::SpatialMergeEncoder(config.clone()),
         &catalog,
+        None,
     )?;
     let output = CudaSpatialMergeVisionTower::new(&backend, config.clone(), tensors)?
         .forward_preprocessed(&image)?;
@@ -85,8 +89,12 @@ fn read(backend: &CudaBackend, source: &mircuda::DeviceBuffer<bf16>) -> Result<V
 
 fn execute(config: &SpatialMergeVisionConfig, catalog: &TensorCatalog) -> Result<()> {
     let backend = CudaBackend::new(CudaConfig::default())?;
-    let tensors =
-        load_vision_tensors(&backend, &VisionConfig::SpatialMergeEncoder(config.clone()), catalog)?;
+    let tensors = load_vision_tensors_with_inline(
+        &backend,
+        &VisionConfig::SpatialMergeEncoder(config.clone()),
+        catalog,
+        None,
+    )?;
     let tower = CudaSpatialMergeVisionTower::new(&backend, config.clone(), tensors)?;
     let image = SpatialMergePreprocessedImage {
         patches: vec![1.0, 2.0, 3.0, 1.0, 2.0, 3.0],
@@ -165,7 +173,8 @@ fn write_weights(path: &Path) -> Result<TensorCatalog> {
         infos.push(TensorInfo {
             name: tensor.name,
             file: path.to_owned(),
-            dtype: "BF16".into(),
+            container: models::layout::WeightContainer::SafeTensors,
+            dtype: models::weights::DenseDType::Bf16.into(),
             shape: tensor.shape,
             data_start: 0,
             data_offsets: [start, u64::try_from(payload.len())?],
@@ -201,7 +210,7 @@ fn config() -> SpatialMergeVisionConfig {
         temporal_patch_size: 2,
         spatial_merge_size: 1,
         num_position_embeddings: 4,
-        hidden_activation: "gelu_pytorch_tanh".into(),
+        hidden_activation: models::layout::HiddenActivation::GeluTanh,
         image_token_id: 10,
         vision_start_token_id: 11,
         vision_end_token_id: 12,

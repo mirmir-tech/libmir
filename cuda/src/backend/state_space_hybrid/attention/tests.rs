@@ -74,12 +74,16 @@ fn layer(backend: &CudaBackend, tensors: &CudaTensorSet) -> Result<CudaAttention
         query_heads: QUERY_HEADS,
         rotary: None,
         rms_norm_epsilon: 1.0e-5,
+        stream_norm: crate::kernels::NormFormula::Rms,
         attention_scale: ATTENTION_SCALE,
         projection_format: ProjectionFormat::Bf16,
         qkv_normalization: QkvNormalization::NONE,
-        sliding_window: None,
+        window: None,
+        score_softcap: None,
+        query_temperature: None,
         max_sequence_blocks: 2,
         cache: KvStorageSpec::new(cache(2), KV_HEADS, HEAD_DIM),
+        key_value_source: None,
     };
     let qkv = backend.pack_bf16_linears([get("query")?, get("key")?, get("value")?])?;
     Ok(CudaAttentionHybridLayer {
@@ -157,7 +161,8 @@ impl Weights {
             infos.push(TensorInfo {
                 name: (*name).into(),
                 file: path.clone(),
-                dtype: "BF16".into(),
+                container: models::layout::WeightContainer::SafeTensors,
+                dtype: models::weights::DenseDType::Bf16.into(),
                 shape,
                 data_start: 0,
                 data_offsets: [start, u64::try_from(bytes.len())?],

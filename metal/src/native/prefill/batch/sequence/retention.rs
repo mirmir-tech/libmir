@@ -34,7 +34,10 @@ impl Sequence {
             state,
             loaded.stream.config().kv_cache.block_size.max(1),
             bytes,
+            &loaded.stream,
         )?;
+        let _evicted =
+            loaded.evict_prefixes_for_headroom(1, 0, crate::native::model::PrefillReserve::Row)?;
         self.next_checkpoint += 1;
         Ok(())
     }

@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
+use architecture::{InspectedModel, metal::MetalArchitecture};
 use foundation::model::ModelManifest;
 use models::{
     execution::TaskExecutionPlan,
-    layout::{ModelLayout, ModelMetadata, VisionConfig},
-    weights::{TensorCatalog, TensorReadiness, VisionTensorSchema},
+    weights::{TensorBinding, TensorReadiness},
 };
 
 use super::{
@@ -13,16 +13,14 @@ use super::{
 };
 
 mod backend;
-mod execution;
 mod tokenizer;
 
 use backend::{load_decoder_model, load_vision_model, validate_kv_storage};
-use execution::execution_metadata;
 use tokenizer::tokenizer_info;
 
 use crate::{
     MetalConfig, MetalProgressEvent,
-    engine::{ModelTensors, Stream, configure_recommended_wired_limit, lowering, memory_stats},
+    engine::{ModelTensors, Stream, configure_recommended_wired_limit, memory_stats},
     native::{
         error::{Error, Result},
         prefix::PrefixCache,
@@ -39,7 +37,6 @@ impl LoadedModel {
     }
 
     #[cfg(test)]
-    #[allow(clippy::too_many_lines)]
     pub fn load_with_config(
         manifest: &ModelManifest,
         config: Arc<MetalConfig>,
@@ -48,35 +45,46 @@ impl LoadedModel {
         Self::load_with_config_and_pool(manifest, config, Arc::default(), progress)
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn load_with_config_and_pool(
         manifest: &ModelManifest,
         config: Arc<MetalConfig>,
         paged_arenas: Arc<crate::engine::PagedArenaPool>,
         progress: &mut dyn FnMut(MetalProgressEvent),
     ) -> Result<Self> {
-        let layout = ModelLayout::inspect(&manifest.path)?;
-        let metadata = ModelMetadata::from_layout(&layout)?;
-        let catalog = TensorCatalog::from_layout(&layout)?;
-        let task_plan = TaskExecutionPlan::discover(&layout, &catalog)?;
-        let (decoder, encoder, contract) = execution_metadata(&task_plan, &layout, &catalog)?;
-        architecture::metal::admit(
-            &task_plan,
-            contract.as_ref().map(|contract| &contract.semantic),
-        )
-        .map_err(|error| Error::UnsupportedModel(error.to_string()))?;
-        let decoder_lowering = matches!(
+        let inspected = InspectedModel::inspect_directory(&manifest.path)?;
+        let admitted = inspected
+            .admit_metal()
+            .map_err(|error| Error::UnsupportedModel(error.to_string()))?;
+        Self::load_admitted(manifest, inspected, admitted, config, paged_arenas, progress)
+    }
+
+    /// Loads an already-inspected, already-admitted checkpoint onto Metal
+    /// without re-reading layout files or re-running admission.
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn load_admitted(
+        manifest: &ModelManifest,
+        inspected: InspectedModel,
+        admitted: MetalArchitecture,
+        config: Arc<MetalConfig>,
+        paged_arenas: Arc<crate::engine::PagedArenaPool>,
+        progress: &mut dyn FnMut(MetalProgressEvent),
+    ) -> Result<Self> {
+        let InspectedModel {
+            layout,
+            metadata,
+            catalog,
             task_plan,
-            TaskExecutionPlan::Generation { .. } | TaskExecutionPlan::CausalScoring { .. }
-        )
-        .then(|| {
-            contract
-                .as_ref()
-                .ok_or_else(|| Error::UnsupportedModel("generation contract is missing".into()))
-                .and_then(|contract| Ok(lowering::plan(&contract.semantic)?))
-        })
-        .transpose()?;
-        let vision = VisionConfig::from_layout(&layout)?;
+            decoder,
+            encoder,
+            contract,
+            vision,
+            vision_readiness,
+            ..
+        } = inspected;
+        let decoder_lowering = match admitted {
+            MetalArchitecture::Generation(plan) => Some(plan),
+            MetalArchitecture::Embedding | MetalArchitecture::SequenceScoring => None,
+        };
         if let Some(decoder) = decoder.as_ref()
             && matches!(
                 task_plan,
@@ -88,12 +96,17 @@ impl LoadedModel {
                 .ok_or_else(|| Error::UnsupportedModel("generation lowering is missing".into()))?;
             validate_kv_storage(decoder, lowering, vision.as_ref(), config.kv_cache.dtype)?;
         }
-        let vision_readiness = vision
-            .as_ref()
-            .map(|config| VisionTensorSchema::discover(config).readiness(&catalog));
         let load_stream = Stream::new_cpu()?;
-        let tensors = ModelTensors::load_layout_materialized_with_progress(
+        let full_precision = contract
+            .iter()
+            .flat_map(|contract| &contract.bindings.tensors)
+            .flat_map(TensorBinding::full_precision_sources)
+            .map(str::to_owned)
+            .collect();
+        let tensors = ModelTensors::load_catalog_materialized_keeping(
             &layout,
+            &catalog,
+            &full_precision,
             &load_stream,
             |loaded, total, detail| {
                 progress(MetalProgressEvent::load_weights(loaded, total, detail));
@@ -127,6 +140,7 @@ impl LoadedModel {
                     lowering,
                     &tensors,
                     decoder,
+                    &contract.semantic.decoder,
                     &contract.bindings,
                     &stream,
                 )?)
@@ -149,11 +163,22 @@ impl LoadedModel {
         let metal_memory = memory_stats()?;
         let (tokenizer, tokenizer_error) = tokenizer_info(&layout);
         let weight_bytes = layout.weights.iter().map(|weight| weight.bytes).sum();
-        let prefix_cache_entries = stream.config().cache.prefix_cache_entries;
-        let prefix_cache_bytes =
-            prefix_cache_budget(metal_memory, stream.config().cache.prefix_cache_bytes);
+        let cache_layout = decoder_lowering.as_ref().map(|plan| plan.cache_layout().clone());
+        // Every decoder snapshots prompts: paged layers resume from the
+        // runtime's blocks plus a copied partial page, recurrent ones from
+        // their own state.
+        let prefix_cache_entries = if cache_layout.is_some() {
+            stream.config().cache.prefix_cache_entries
+        } else {
+            0
+        };
+        let prefix_cache_bytes = if cache_layout.is_some() {
+            prefix_cache_budget(metal_memory, stream.config().cache.prefix_cache_bytes)
+        } else {
+            0
+        };
         let model_prefill_step = contract.as_ref().map_or(0, |contract| {
-            prefill_step(&contract.semantic, stream.config().cache.prefill_step)
+            prefill_step(&contract.semantic, &contract.bindings, stream.config().cache.prefill_step)
         });
         Ok(Self {
             info: ModelInfo {
@@ -165,6 +190,7 @@ impl LoadedModel {
                 vision,
                 vision_readiness,
                 contract,
+                cache_layout,
                 task_plan,
                 tensor_count,
                 weight_bytes,
@@ -180,7 +206,7 @@ impl LoadedModel {
             prefixes: PrefixCache::new(prefix_cache_entries, prefix_cache_bytes),
             sessions: std::collections::HashMap::new(),
             recovery: super::recovery::ExecutionRecovery::Ready,
-            prefill_reservations: crate::native::prefill::Reservations::default(),
+            active_prefills: crate::native::prefill::ActivePrefills::default(),
             history_prefill_reserved: false,
         })
     }

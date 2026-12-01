@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use foundation::model::ModelManifest;
+use foundation::model::{ModelId, ModelManifest};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -10,7 +10,7 @@ use crate::{error::Result, kv::BlockTable, trace::ModelTrace};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelHandle {
-    pub id: String,
+    pub id: ModelId,
     pub backend: String,
 }
 
@@ -105,6 +105,9 @@ pub struct PrefillRequest {
     pub prompt_tokens: Vec<u32>,
     pub cache_checkpoints: Vec<usize>,
     pub block_table: BlockTable,
+    /// Cached blocks the runtime moved out of the table's way, whose K/V the
+    /// backend copies from `from` to `to` before the prefill writes.
+    pub block_moves: Vec<crate::kv::BlockMove>,
     pub cached_tokens: usize,
     /// Maximum generated tokens, including the first prefill prediction;
     /// unknown for raw prefill.

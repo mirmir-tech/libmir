@@ -111,6 +111,7 @@ impl Session {
                 prompt_tokens: tokens.to_vec(),
                 cache_checkpoints: cache_checkpoints.to_vec(),
                 block_table: self.state.table().clone(),
+                block_moves: self.state.take_block_moves(),
                 cached_tokens: request.cached_tokens,
                 generation_tokens: std::num::NonZeroUsize::new(reserved_tokens),
                 sampling_logits: sampling,

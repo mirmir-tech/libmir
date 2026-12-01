@@ -7,7 +7,7 @@ use std::{
 };
 
 use foundation::model::BackendTarget;
-use runtime::kv::{CacheConfig, KvCache, KvCacheDType};
+use runtime::kv::{CacheConfig, KvCache, KvCacheDType, KvResidency};
 
 use crate::ModelMemoryEstimate;
 
@@ -50,20 +50,20 @@ impl KvCachePools {
     /// (`fixed`) keeps exactly that capacity, so it never shares.
     pub(in crate::model) fn acquire(
         &self,
-        target: &BackendTarget,
+        target: BackendTarget,
         config: CacheConfig,
         estimate: ModelMemoryEstimate,
         fixed: bool,
     ) -> CacheAssignment {
         let Some(key) = shared_key(target, config, estimate, fixed) else {
-            return independent(config);
+            return independent(target, config);
         };
         let mut pools = self.pools.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         pools.retain(|_, cache| cache.strong_count() > 0);
         let cache = pools.get(&key).and_then(Weak::upgrade).unwrap_or_else(|| {
             let memory_id = self.next_memory_id.fetch_add(1, Ordering::Relaxed);
             let cache = Arc::new(SharedKvCache {
-                cache: Mutex::new(KvCache::with_config(config)),
+                cache: Mutex::new(KvCache::with_residency(config, residency(target))),
                 ready: Condvar::new(),
                 config,
                 memory_id,
@@ -87,7 +87,7 @@ impl KvCachePools {
     /// The cache configuration `acquire` would give, without acquiring it.
     pub(in crate::model) fn preview(
         &self,
-        target: &BackendTarget,
+        target: BackendTarget,
         config: CacheConfig,
         estimate: ModelMemoryEstimate,
         fixed: bool,
@@ -101,12 +101,12 @@ impl KvCachePools {
 }
 
 fn shared_key(
-    target: &BackendTarget,
+    target: BackendTarget,
     config: CacheConfig,
     estimate: ModelMemoryEstimate,
     fixed: bool,
 ) -> Option<CacheKey> {
-    (*target == BackendTarget::Metal && estimate.kv_bytes_per_token > 0 && !fixed).then_some(
+    (target == BackendTarget::Metal && estimate.kv_bytes_per_token > 0 && !fixed).then_some(
         CacheKey {
             block_size: config.block_size,
             dtype: config.dtype,
@@ -115,10 +115,18 @@ fn shared_key(
     )
 }
 
-fn independent(config: CacheConfig) -> CacheAssignment {
+/// Metal's arenas grow to the blocks taken; CUDA allocates its whole pool.
+const fn residency(target: BackendTarget) -> KvResidency {
+    match target {
+        BackendTarget::Metal => KvResidency::OnDemand,
+        BackendTarget::Cuda => KvResidency::Preallocated,
+    }
+}
+
+fn independent(target: BackendTarget, config: CacheConfig) -> CacheAssignment {
     CacheAssignment {
         cache: Arc::new(SharedKvCache {
-            cache: Mutex::new(KvCache::with_config(config)),
+            cache: Mutex::new(KvCache::with_residency(config, residency(target))),
             ready: Condvar::new(),
             config,
             memory_id: 0,
@@ -136,11 +144,11 @@ mod tests {
     fn compatible_metal_models_share_logical_blocks() {
         let pools = KvCachePools::default();
         let first =
-            pools.acquire(&BackendTarget::Metal, CacheConfig::new(10), estimate(1_024), false);
+            pools.acquire(BackendTarget::Metal, CacheConfig::new(10), estimate(1_024), false);
         let preview =
-            pools.preview(&BackendTarget::Metal, CacheConfig::new(5), estimate(1_024), false);
+            pools.preview(BackendTarget::Metal, CacheConfig::new(5), estimate(1_024), false);
         let second =
-            pools.acquire(&BackendTarget::Metal, CacheConfig::new(5), estimate(1_024), false);
+            pools.acquire(BackendTarget::Metal, CacheConfig::new(5), estimate(1_024), false);
 
         assert!(Arc::ptr_eq(&first.cache, &second.cache));
         assert_eq!(second.config.block_count, 10);
@@ -152,13 +160,13 @@ mod tests {
     fn a_model_given_its_own_context_keeps_it() {
         let pools = KvCachePools::default();
         let first =
-            pools.acquire(&BackendTarget::Metal, CacheConfig::new(64), estimate(1_024), true);
+            pools.acquire(BackendTarget::Metal, CacheConfig::new(64), estimate(1_024), true);
         let preview =
-            pools.preview(&BackendTarget::Metal, CacheConfig::new(128), estimate(1_024), true);
+            pools.preview(BackendTarget::Metal, CacheConfig::new(128), estimate(1_024), true);
         let second =
-            pools.acquire(&BackendTarget::Metal, CacheConfig::new(128), estimate(1_024), true);
+            pools.acquire(BackendTarget::Metal, CacheConfig::new(128), estimate(1_024), true);
         let automatic =
-            pools.acquire(&BackendTarget::Metal, CacheConfig::new(32), estimate(1_024), false);
+            pools.acquire(BackendTarget::Metal, CacheConfig::new(32), estimate(1_024), false);
 
         assert!(!Arc::ptr_eq(&first.cache, &second.cache));
         assert_eq!((first.config.block_count, second.config.block_count), (64, 128));
@@ -171,11 +179,10 @@ mod tests {
     fn incompatible_geometry_and_cuda_keep_separate_blocks() {
         let pools = KvCachePools::default();
         let first =
-            pools.acquire(&BackendTarget::Metal, CacheConfig::new(10), estimate(1_024), false);
+            pools.acquire(BackendTarget::Metal, CacheConfig::new(10), estimate(1_024), false);
         let other =
-            pools.acquire(&BackendTarget::Metal, CacheConfig::new(10), estimate(2_048), false);
-        let cuda =
-            pools.acquire(&BackendTarget::Cuda, CacheConfig::new(10), estimate(1_024), false);
+            pools.acquire(BackendTarget::Metal, CacheConfig::new(10), estimate(2_048), false);
+        let cuda = pools.acquire(BackendTarget::Cuda, CacheConfig::new(10), estimate(1_024), false);
 
         assert!(!Arc::ptr_eq(&first.cache, &other.cache));
         assert!(!Arc::ptr_eq(&first.cache, &cuda.cache));

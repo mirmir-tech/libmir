@@ -8,6 +8,7 @@ use crate::{
 
 const TOKENIZER_JSON: &str = "tokenizer.json";
 const TOKENIZER_MODEL: &str = "tokenizer.model";
+const TIKTOKEN_MODEL: &str = "tiktoken.model";
 const VOCAB: &str = "vocab.json";
 const MERGES: &str = "merges.txt";
 const OPTIONAL: [&str; 3] =
@@ -28,6 +29,8 @@ impl TokenizerAssets {
             (TokenizerKind::TokenizerJson, TOKENIZER_JSON, None)
         } else if files.contains_key(TOKENIZER_MODEL) {
             (TokenizerKind::SentencePieceModel, TOKENIZER_MODEL, None)
+        } else if files.contains_key(TIKTOKEN_MODEL) {
+            (TokenizerKind::TikToken, TIKTOKEN_MODEL, None)
         } else if files.contains_key(VOCAB) {
             if !files.contains_key(MERGES) {
                 return Err(ModelsError::MissingFile(PathBuf::from(MERGES)));
@@ -57,6 +60,17 @@ impl TokenizerAssets {
     }
 
     pub fn from_layout(layout: &ModelLayout) -> Result<Self> {
+        if let Some(derived) = &layout.derived {
+            let tokenizer_bytes = u64::try_from(serde_json::to_vec(&derived.tokenizer)?.len())?;
+            let config_bytes = u64::try_from(serde_json::to_vec(&derived.tokenizer_config)?.len())?;
+            return Ok(Self {
+                kind: TokenizerKind::TokenizerJson,
+                primary: TOKENIZER_JSON.into(),
+                merges: None,
+                metadata: vec!["tokenizer_config.json".into()],
+                total_bytes: tokenizer_bytes.saturating_add(config_bytes),
+            });
+        }
         let paths = [
             layout.tokenizer_path.as_ref(),
             layout.vocab_path.as_ref(),

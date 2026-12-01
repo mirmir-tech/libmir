@@ -117,7 +117,8 @@ fn info(name: &str, path: &std::path::Path, dtype: &str, start: u64, end: u64) -
     TensorInfo {
         name: name.into(),
         file: path.into(),
-        dtype: dtype.into(),
+        container: models::layout::WeightContainer::SafeTensors,
+        dtype: models::weights::TensorDType::parse(dtype),
         shape: vec![
             OUTPUT,
             match dtype {
@@ -138,7 +139,7 @@ fn int8_binding(prefix: &str) -> TensorBinding {
         shape: vec![OUTPUT, INPUT / 4],
         logical_shape: Some(vec![OUTPUT, INPUT]),
         transforms: Vec::new(),
-        storage: TensorStorage::PackedInt8 {
+        storage: TensorStorage::PackedInteger {
             format: CompressedIntegerQuantization {
                 bits: CompressedIntegerBits::Eight,
                 scale_strategy: CompressedIntegerScaleStrategy::Channel,

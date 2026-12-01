@@ -20,7 +20,8 @@ fn template() -> Result<DenseFeedForward> {
         upload.enqueue(&TensorInfo {
             name: name.into(),
             file: path.clone(),
-            dtype: "BF16".into(),
+            container: models::layout::WeightContainer::SafeTensors,
+            dtype: models::weights::DenseDType::Bf16.into(),
             shape: vec![2, 2],
             data_start: 0,
             data_offsets: [offset, offset + 8],
@@ -35,16 +36,15 @@ fn template() -> Result<DenseFeedForward> {
             .map(CheckpointProjectionWeight::Dense)
             .ok_or_else(|| Error::MissingTensor(name.into()))
     };
-    let decoder = DecoderConfig::from_value(
-        &serde_json::json!({"hidden_size":2, "intermediate_size":2, "num_hidden_layers":1, "num_attention_heads":1, "num_key_value_heads":1, "vocab_size":2, "hidden_act":"silu"}),
-    )?;
     Ok(DenseFeedForward {
         backend,
         hidden: 2,
         intermediate: 2,
-        activation: GatedActivation::try_from(&decoder)?,
-        gate: weight("gate")?,
-        up: weight("up")?,
+        mlp: DenseMlp::Gated {
+            gate: Box::new(weight("gate")?),
+            up: weight("up")?,
+            activation: GatedActivation::Silu,
+        },
         down: weight("down")?,
     })
 }

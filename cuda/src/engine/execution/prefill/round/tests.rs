@@ -61,6 +61,7 @@ fn row(tokens: usize) -> Sequence {
             prompt_tokens: vec![1; tokens],
             cache_checkpoints: vec![],
             block_table: BlockTable::with_block_size(16),
+            block_moves: Vec::new(),
             cached_tokens: 0,
             generation_tokens: None,
             sampling_logits: SamplingLogits::None,

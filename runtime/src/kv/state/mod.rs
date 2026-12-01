@@ -1,6 +1,7 @@
+use foundation::model::ModelId;
 use uuid::Uuid;
 
-use super::{BlockHash, BlockId, BlockTable, KvCache, KvWritePlan};
+use super::{BlockHash, BlockId, BlockMove, BlockTable, KvCache, KvWritePlan};
 use crate::error::{Result, RuntimeError};
 
 mod prefill;
@@ -9,12 +10,15 @@ mod uncached;
 #[derive(Debug, Clone)]
 pub struct KvSessionState {
     session_id: Uuid,
-    model: String,
+    model: ModelId,
     table: BlockTable,
     tokens: Vec<u32>,
     committed_blocks: usize,
     last_hash: Option<BlockHash>,
     prefix_cacheable: bool,
+    /// Cached blocks the last prefill allocation moved out of the table's
+    /// way, for the backend to copy before the prefill writes.
+    block_moves: Vec<BlockMove>,
 }
 
 #[derive(Debug, Clone)]
@@ -67,7 +71,7 @@ pub struct KvDecodeStep {
 
 impl KvSessionState {
     #[must_use]
-    pub fn new(session_id: Uuid, model: impl Into<String>, block_size: usize) -> Self {
+    pub fn new(session_id: Uuid, model: impl Into<ModelId>, block_size: usize) -> Self {
         Self {
             session_id,
             model: model.into(),
@@ -76,7 +80,14 @@ impl KvSessionState {
             committed_blocks: 0,
             last_hash: None,
             prefix_cacheable: true,
+            block_moves: Vec::new(),
         }
+    }
+
+    /// The cached blocks the last prefill allocation moved, which the
+    /// backend copies before that prefill writes its blocks.
+    pub fn take_block_moves(&mut self) -> Vec<BlockMove> {
+        std::mem::take(&mut self.block_moves)
     }
 
     pub fn append_decode(
@@ -100,7 +111,7 @@ impl KvSessionState {
     ) -> Result<KvDecodeStep> {
         let token_offset = self.tokens.len();
         let allocated_block = if token_offset == self.table.capacity(cache.block_size()) {
-            let block = cache.allocate()?;
+            let block = cache.allocate_after(self.table.blocks().last().copied())?;
             self.table.push(block);
             Some(block)
         } else {
@@ -119,7 +130,7 @@ impl KvSessionState {
     /// speculative decoding writes drafts past the session's last token.
     pub fn reserve_capacity_in_place(&mut self, cache: &mut KvCache, tokens: usize) -> Result<()> {
         while self.table.capacity(cache.block_size()) < tokens {
-            self.table.push(cache.allocate()?);
+            self.table.push(cache.allocate_after(self.table.blocks().last().copied())?);
         }
         Ok(())
     }
