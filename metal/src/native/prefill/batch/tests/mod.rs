@@ -6,7 +6,8 @@ mod lifecycle;
 mod materialization;
 mod parity;
 mod recovery;
-mod reservation;
+mod relocation;
+mod repeat;
 mod router;
 mod terminal;
 
@@ -39,6 +40,7 @@ fn preserves_cohort_positions_with_remainder_and_finishes_tiny_budgets() -> Resu
                     prompt_tokens: (0..64u32).map(|index| (index + row) % 64).collect(),
                     cache_checkpoints: Vec::new(),
                     block_table: BlockTable::with_block_size(16),
+                    block_moves: Vec::new(),
                     cached_tokens: 0,
                     generation_tokens: None,
                     sampling_logits: SamplingLogits::None,
@@ -86,7 +88,9 @@ fn finish(batch: &MetalPrefillBatch, model: &mut LoadedModel, budget: usize) -> 
             .into_iter()
             .map(|row| {
                 let token = match row.native.output {
-                    NativeOutput::Greedy(token) => token,
+                    NativeOutput::Greedy(token) | NativeOutput::Verified { next: token, .. } => {
+                        token
+                    },
                     NativeOutput::Logits(logits) => logits.argmax_u32(model.stream())?,
                 };
                 model.release_session(row.request.session_id)?;

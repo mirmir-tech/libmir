@@ -18,6 +18,7 @@ impl CudaSharedRoutedModelTemplate {
                 self.decoder.layer_head_dim(index),
             )),
             SharedRoutedLayerTemplate::Attention(layer) => Some(layer.storage(self.cache)),
+            SharedRoutedLayerTemplate::Latent(layer) => Some(layer.storage(self.cache)),
         }
     }
 
@@ -31,22 +32,12 @@ impl CudaSharedRoutedModelTemplate {
 
     /// One cache per decoder layer, then the prediction module's.
     pub(crate) fn allocate_shared_kv(&self) -> Result<Vec<Option<PagedKvCache>>> {
-        let prediction = self.prediction.as_ref().map(|prediction| {
-            Ok(Some(self.backend.prepare_paged_kv(
-                prediction.index(),
-                prediction.layer().storage(self.cache),
-            )?))
-        });
-        self.layers
-            .iter()
-            .enumerate()
-            .map(|(index, layer)| {
-                self.layer_storage(index, layer)
-                    .map(|storage| self.backend.prepare_paged_kv(index, storage))
-                    .transpose()
-            })
-            .chain(prediction)
-            .collect()
+        self.backend.allocate_cache_layout(
+            &self.cache_layout,
+            self.cache,
+            1,
+            self.prediction.is_some(),
+        )
     }
 
     /// The prediction module's attention over its pages, when loaded.
@@ -65,6 +56,20 @@ impl CudaSharedRoutedModelTemplate {
                 prediction.layer().prepare_state_with_cache(cache)
             })
             .transpose()
+    }
+
+    /// Whether every layer keeps its sequence state in the shared K/V pages
+    /// (attention and latent attention, no recurrence or prediction module),
+    /// so a session continues a cached prefix from its pages alone.
+    #[must_use]
+    pub(crate) fn pages_hold_state(&self) -> bool {
+        self.prediction.is_none()
+            && self.layers.iter().all(|layer| {
+                matches!(
+                    layer,
+                    SharedRoutedLayerTemplate::Full(_) | SharedRoutedLayerTemplate::Latent(_)
+                )
+            })
     }
 
     pub(super) fn prepare_states(
@@ -95,6 +100,11 @@ impl CudaSharedRoutedModelTemplate {
                     },
                     SharedRoutedLayerTemplate::Attention(layer) => {
                         CudaSharedRoutedLayerState::Attention(Box::new(
+                            layer.prepare_state_with_cache(cache.clone().ok_or_else(missing)?)?,
+                        ))
+                    },
+                    SharedRoutedLayerTemplate::Latent(layer) => {
+                        CudaSharedRoutedLayerState::Latent(Box::new(
                             layer.prepare_state_with_cache(cache.clone().ok_or_else(missing)?)?,
                         ))
                     },

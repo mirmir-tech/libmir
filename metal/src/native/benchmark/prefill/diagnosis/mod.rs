@@ -146,6 +146,8 @@ fn diagnose(
                     session: finished.request.session_id,
                     token: greedy_token(&finished.native.output)?,
                     sampling: SamplingLogits::None,
+                    speculation: None,
+                    blocks: Vec::new(),
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -211,6 +213,7 @@ fn request(
             prompt_tokens,
             cache_checkpoints: (2048..context).step_by(2048).collect(),
             block_table: BlockTable::with_block_size(16),
+            block_moves: Vec::new(),
             cached_tokens: 0,
             generation_tokens: None,
             sampling_logits: SamplingLogits::None,

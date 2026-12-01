@@ -118,7 +118,7 @@ fn binding() -> TensorBinding {
         shape: vec![2, 4],
         logical_shape: Some(vec![2, 16]),
         transforms: Vec::<BindingTransform>::new(),
-        storage: TensorStorage::PackedInt8 {
+        storage: TensorStorage::PackedInteger {
             format: format(),
             scales: "boundary.weight_scale".into(),
             shape: "boundary.weight_shape".into(),
@@ -162,7 +162,8 @@ fn info(
     TensorInfo {
         name: name.into(),
         file: path.to_path_buf(),
-        dtype: dtype.into(),
+        container: models::layout::WeightContainer::SafeTensors,
+        dtype: models::weights::TensorDType::parse(dtype),
         shape,
         data_start: 0,
         data_offsets: [start, end],

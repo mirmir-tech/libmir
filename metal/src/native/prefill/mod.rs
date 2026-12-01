@@ -1,10 +1,14 @@
-use runtime::backend::SamplingLogits;
+use runtime::{
+    backend::SamplingLogits,
+    kv::{BlockTable, reusable_prefix_tokens},
+};
 use uuid::Uuid;
 
 use super::{
     error::{Error, Result},
     model::{LoadedModel, NativeOutput},
     session::SessionState,
+    step,
 };
 use crate::MetalProgressEvent;
 
@@ -12,18 +16,15 @@ mod batch;
 mod cohort;
 pub(in crate::native) mod diagnostics;
 pub(in crate::native) mod evaluation;
-mod reservation;
 mod scalar;
 #[cfg(test)]
 mod tail;
-#[cfg(test)]
-mod tests;
 pub(in crate::native) mod timing;
 pub(in crate::native) mod validation;
 mod vision;
 
 pub use batch::MetalPrefillBatch;
-pub(in crate::native) use batch::{PrefillStep, Reservations, RetirePrefill};
+pub(in crate::native) use batch::{ActivePrefills, PrefillStep, RetirePrefill};
 pub use cohort::MetalPrefillCohort;
 
 pub(super) struct NativePrefill {
@@ -42,13 +43,15 @@ impl LoadedModel {
         prefix_block_size: Option<usize>,
         progress: &mut dyn FnMut(MetalProgressEvent),
     ) -> Result<NativePrefill> {
+        let block_table =
+            prefix_block_size.map_or_else(BlockTable::default, BlockTable::with_block_size);
         self.prefill_with_budget(
             session,
             tokens,
             cache_checkpoints,
             sampling,
-            prefix_block_size,
-            None,
+            &block_table,
+            0,
             progress,
         )
     }
@@ -60,20 +63,19 @@ impl LoadedModel {
         tokens: &[u32],
         cache_checkpoints: &[usize],
         sampling: &SamplingLogits,
-        prefix_block_size: Option<usize>,
-        generation_tokens: Option<std::num::NonZeroUsize>,
+        block_table: &BlockTable,
+        cached_tokens: usize,
         progress: &mut dyn FnMut(MetalProgressEvent),
     ) -> Result<NativePrefill> {
         self.require_execution_ready()?;
         if tokens.is_empty() {
             return Err(Error::EmptyPrompt);
         }
-        let (mut state, cached_logits) = self.prepare_prefill_state(tokens)?;
+        let (mut state, cached_logits) =
+            self.prepare_prefill_state(tokens, block_table, cached_tokens)?;
         let position = state.position;
         let prefix_cache_tokens = position;
-        let plan = reservation::Plan::admit(self, tokens.len(), generation_tokens, position)?;
-        state.cache.plan_contiguous(plan.tokens());
-        if position == 0 {
+        if position == 0 && self.has_non_paged_state() {
             self.prefixes.reserve_miss_slot();
         }
         let result = (|| {
@@ -81,7 +83,7 @@ impl LoadedModel {
             if position == tokens.len() {
                 let logits = cached_logits.ok_or(Error::NoPrefixLogits)?;
                 let output = diagnostics::measure(diagnostics::Stage::FirstToken, || {
-                    reservation::output(model, &self.stream, &mut state, logits, sampling)
+                    step::output(model, &self.stream, &mut state, logits, sampling)
                 })?;
                 progress(MetalProgressEvent::prefill_tokens(tokens.len(), tokens.len()));
                 return Ok(NativePrefill { output, prefix_cache_tokens });
@@ -97,6 +99,7 @@ impl LoadedModel {
                 progress,
             )?;
             evaluation::materialize(self, &state, &logits)?;
+            self.release_outgrown_arenas()?;
             state.position = tokens.len();
             let prefix_bytes = self
                 .estimated_prefix_bytes(tokens.len())?
@@ -108,14 +111,15 @@ impl LoadedModel {
                 tokens,
                 &state,
                 &logits,
-                prefix_block_size,
+                block_table.block_size(),
                 prefix_bytes,
+                &self.stream,
             )?;
             let _reclaimed = Self::reclaim_prefill_allocator_cache()?;
             progress(MetalProgressEvent::prefill_tokens(tokens.len(), tokens.len()));
             let model = self.execution.decoder()?;
             let output = diagnostics::measure(diagnostics::Stage::FirstToken, || {
-                reservation::output(model, &self.stream, &mut state, logits, sampling)
+                step::output(model, &self.stream, &mut state, logits, sampling)
             })?;
             Ok(NativePrefill { output, prefix_cache_tokens })
         })();
@@ -128,31 +132,61 @@ impl LoadedModel {
         }
     }
 
-    fn prepare_prefill_state(&mut self, tokens: &[u32]) -> Result<super::prefix::RestoredPrefix> {
+    fn prepare_prefill_state(
+        &mut self,
+        tokens: &[u32],
+        block_table: &BlockTable,
+        cached_tokens: usize,
+    ) -> Result<super::prefix::RestoredPrefix> {
         self.apply_history_pressure(crate::engine::memory_stats()?, tokens.len())?;
         let restored = self
             .prefixes
-            .lease_longest(&self.info.manifest.id, tokens)?
+            .lease_longest_within(
+                &self.info.manifest.id,
+                tokens,
+                (!block_table.blocks().is_empty()).then_some(cached_tokens),
+            )?
             .map(|lease| lease.restored);
-        let (mut state, logits) = if let Some(restored) = restored {
-            restored
-        } else {
-            let model = self.execution.decoder()?;
-            (SessionState::new(model.new_cache(&self.stream)?), None)
-        };
-        state
-            .cache
-            .reserve(tokens.len().max(self.stream.config().cache.kv_reserve_tokens))?;
-        let page_size = self.stream.config().kv_cache.block_size.max(1);
-        state.cache.plan_contiguous(tokens.len().saturating_add(page_size));
-        Ok((state, logits))
+        resume(self, block_table, cached_tokens, tokens.len(), restored)
     }
 }
 
-fn required_prefill_pages(tokens: usize, position: usize, page_size: usize) -> usize {
-    let page_size = page_size.max(1);
-    let planned = tokens.saturating_add(page_size).div_ceil(page_size);
-    let owned = position.div_ceil(page_size);
-    let copy_on_write = usize::from(position > 0 && !position.is_multiple_of(page_size));
-    planned.saturating_sub(owned).saturating_add(copy_on_write)
+/// The state a prompt of `prompt_len` tokens resumes from, bound to its
+/// blocks. A restored snapshot writes its partial last pages into them.
+/// Without one, a model with unpaged state starts over, and a paged model
+/// resumes from the runtime's whole cached blocks, recomputing the last
+/// token for its logits; so does a paged model whose snapshot resumes no
+/// further.
+pub(in crate::native) fn resume(
+    loaded: &LoadedModel,
+    block_table: &BlockTable,
+    cached_tokens: usize,
+    prompt_len: usize,
+    restored: Option<super::prefix::RestoredPrefix>,
+) -> Result<super::prefix::RestoredPrefix> {
+    let blocks = block_table.blocks();
+    let reusable = if blocks.is_empty() || loaded.has_non_paged_state() {
+        0
+    } else {
+        reusable_prefix_tokens(cached_tokens, prompt_len, block_table.block_size(), 0)
+    };
+    let restored = restored.filter(|(state, logits)| {
+        loaded.has_non_paged_state() || logits.is_some() || state.position > reusable
+    });
+    let Some((mut state, logits)) = restored else {
+        let model = loaded.execution.decoder()?;
+        let mut state = SessionState::from_prefix(model.new_cache(&loaded.stream)?, reusable);
+        if !blocks.is_empty() {
+            state.cache.bind_blocks(blocks, Some(reusable), &loaded.stream)?;
+        }
+        return Ok((state, None));
+    };
+    if !blocks.is_empty() {
+        state.cache.bind_blocks(blocks, None, &loaded.stream)?;
+        state.cache.restore_tails(&loaded.stream)?;
+        // Every layer's copy is scheduled now: a prefill evaluated in layer
+        // segments detaches the arenas of layers it has not reached.
+        loaded.stream.eval_many_with_paged_arenas(&[])?;
+    }
+    Ok((state, logits))
 }

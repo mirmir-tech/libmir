@@ -1,6 +1,3 @@
-use models::layout::AttentionLayerType;
-use runtime::kv::KvCacheDType;
-
 use super::LoadedModel;
 use crate::{
     engine::{MemoryStats, clear_memory_cache, memory_stats},
@@ -19,10 +16,11 @@ const PACKED_PREFILL_MINIMUM_RESERVE: usize = 2 * 1024 * 1024 * 1024;
 const PACKED_PREFILL_WORKSPACE_COPIES: usize = 8;
 
 mod history;
-mod pages;
+mod moves;
 mod prefix;
 mod pressure;
 pub(in crate::native) use prefix::{cache_prefix_checkpoint, cache_prefix_snapshot};
+pub(in crate::native) use pressure::PrefillReserve;
 #[cfg(test)]
 mod tests;
 
@@ -56,20 +54,22 @@ impl LoadedModel {
         if usable == 0 {
             return Ok(false);
         }
-        let Some(decoder) = self.info.decoder.as_ref() else {
+        let Some(layout) = self.info.cache_layout.as_ref() else {
             return Ok(false);
         };
         let context = position.checked_add(sequence).ok_or(crate::engine::Error::ShapeOverflow)?;
         let mut largest_context = 0_usize;
-        for layer in 0..decoder.num_hidden_layers {
-            if decoder.layer_type(layer) != AttentionLayerType::Full {
-                continue;
-            }
+        // Every layer attending over the whole context, a latent one by the
+        // row it caches; one sharing another's keys still attends.
+        for (_, shape) in layout.paged_attention_layers() {
+            let width = shape
+                .key_width
+                .checked_add(shape.value_width)
+                .ok_or(crate::engine::Error::ShapeOverflow)?;
             let elements = batch
                 .checked_mul(context)
-                .and_then(|value| value.checked_mul(decoder.layer_key_value_heads(layer)))
-                .and_then(|value| value.checked_mul(decoder.layer_head_dim(layer)))
-                .and_then(|value| value.checked_mul(2))
+                .and_then(|value| value.checked_mul(shape.heads))
+                .and_then(|value| value.checked_mul(width))
                 .ok_or(crate::engine::Error::ShapeOverflow)?;
             let bytes = elements
                 .checked_mul(size_of::<f32>())
@@ -115,39 +115,49 @@ impl LoadedModel {
         Ok(())
     }
 
+    /// K/V bytes of `tokens`: what a prefix snapshot of them is charged
+    /// against the prefix cache's budget. A snapshot of a model with
+    /// recurrent state holds that state beside; charged only its own pages,
+    /// a budget sized for whole caches kept two to three times the states
+    /// and ran Qwen3.8-27B out of GPU memory at 16k tokens and ten requests.
     pub(crate) fn estimated_prefix_bytes(&self, tokens: usize) -> Result<usize> {
-        let Some(decoder) = self.info.decoder.as_ref() else {
+        let Some(contract) = self.info.contract.as_ref() else {
             return Ok(0);
         };
-        let dtype = self.stream.config().kv_cache.dtype;
-        let bits = dtype.element_bits(16);
+        let layout = architecture::CacheLayout::for_metal(&contract.semantic.decoder);
+        let cache = self.stream.config().kv_cache;
         let mut total = 0_usize;
-        for layer in 0..decoder.num_hidden_layers {
-            let length = match decoder.layer_type(layer) {
-                AttentionLayerType::Linear | AttentionLayerType::StateSpace => continue,
-                AttentionLayerType::Full => tokens,
-                AttentionLayerType::Sliding => {
-                    tokens.min(decoder.layer_sliding_window(layer).unwrap_or(tokens))
+        for entry in &layout.layers {
+            let (shape, length) = match entry.kind {
+                architecture::LayerCacheKind::Paged { shape } => (shape, tokens),
+                architecture::LayerCacheKind::Ring { shape, window, .. } => {
+                    (shape, tokens.min(window.get()))
                 },
+                architecture::LayerCacheKind::SharedFrom { .. }
+                | architecture::LayerCacheKind::Recurrent(_) => continue,
             };
-            let elements = length
-                .checked_mul(decoder.layer_key_value_heads(layer))
-                .and_then(|value| value.checked_mul(decoder.layer_head_dim(layer)))
-                .ok_or(crate::engine::Error::ShapeOverflow)?;
-            let data_bits = elements
-                .checked_mul(usize::from(bits.key) + usize::from(bits.value))
-                .ok_or(crate::engine::Error::ShapeOverflow)?;
-            let mut bytes = data_bits.div_ceil(8);
-            if dtype == KvCacheDType::Int8PerTokenHead {
-                let scales = length
-                    .checked_mul(decoder.layer_key_value_heads(layer))
-                    .and_then(|value| value.checked_mul(2 * size_of::<f32>()))
-                    .ok_or(crate::engine::Error::ShapeOverflow)?;
-                bytes = bytes.checked_add(scales).ok_or(crate::engine::Error::ShapeOverflow)?;
+            let budget = runtime::kv::KvStorageSpec {
+                key_head_dim: shape.key_width,
+                value_head_dim: shape.value_width,
+                ..runtime::kv::KvStorageSpec::new(cache, shape.heads, shape.key_width)
             }
+            .memory_budget();
+            let bytes = length
+                .checked_mul(budget.data_bytes_per_token + budget.scale_bytes_per_token)
+                .ok_or(crate::engine::Error::ShapeOverflow)?;
             total = total.checked_add(bytes).ok_or(crate::engine::Error::ShapeOverflow)?;
         }
         Ok(total)
+    }
+
+    /// Releases the arenas grown out of since the last prefill: freed once
+    /// the evaluated graph copied them, they stay cached, and no later arena
+    /// is small enough to reuse them.
+    pub(crate) fn release_outgrown_arenas(&self) -> Result<()> {
+        if self.stream.paged_arenas().take_outgrown() {
+            clear_memory_cache()?;
+        }
+        Ok(())
     }
 
     pub(crate) fn reclaim_prefill_allocator_cache() -> Result<bool> {

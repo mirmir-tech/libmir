@@ -30,6 +30,7 @@ impl Engine {
                 prompt_tokens: prompt_tokens.to_vec(),
                 cache_checkpoints: cache_checkpoints.to_vec(),
                 block_table: block_table.clone(),
+                block_moves: Vec::new(),
                 cached_tokens,
                 generation_tokens: None,
                 sampling_logits: sampling,
@@ -55,7 +56,7 @@ impl Engine {
             #[cfg(feature = "metal")]
             EngineInner::Metal(metal) => metal.prefill_request_with_progress(request, progress),
             #[cfg(not(any(feature = "cuda", feature = "metal")))]
-            EngineInner::Unavailable => super::unavailable(),
+            EngineInner::Unavailable(never) => match *never {},
         }
     }
 
@@ -85,7 +86,7 @@ impl Engine {
                 })
                 .collect(),
             #[cfg(not(any(feature = "cuda", feature = "metal")))]
-            EngineInner::Unavailable => super::unavailable(),
+            EngineInner::Unavailable(never) => match *never {},
         }
     }
 }

@@ -13,6 +13,7 @@ fn request(tokens: usize, block: usize) -> PrefillRequest {
         prompt_tokens: vec![0; tokens],
         cache_checkpoints: Vec::new(),
         block_table: BlockTable::with_block_size(block),
+        block_moves: Vec::new(),
         cached_tokens: 0,
         generation_tokens: None,
         sampling_logits: SamplingLogits::None,

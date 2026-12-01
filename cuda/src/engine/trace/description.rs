@@ -16,7 +16,9 @@ pub(super) fn attention_counts(model: &LoadedModel) -> (usize, usize) {
                 MixerSpec::SoftmaxAttention(attention) if attention.window.is_some() => {
                     (full, sliding + 1)
                 },
-                MixerSpec::SoftmaxAttention(_) => (full + 1, sliding),
+                MixerSpec::SoftmaxAttention(_) | MixerSpec::LatentAttention(_) => {
+                    (full + 1, sliding)
+                },
                 MixerSpec::LinearAttention(_) | MixerSpec::StateSpace(_) => (full, sliding),
             });
     }
@@ -84,7 +86,7 @@ fn encoder_trace(encoder: &EncoderConfig) -> TraceDecoder {
         num_experts: None,
         top_k_experts: None,
         moe_intermediate_size: None,
-        hidden_activation: Some(encoder.hidden_activation.clone()),
+        hidden_activation: Some(encoder.hidden_activation.as_str().to_owned()),
         final_logit_softcapping: None,
     }
 }
@@ -110,7 +112,10 @@ fn decoder_trace(decoder: &DecoderConfig, full: usize, sliding: usize) -> TraceD
         num_experts: decoder.num_experts,
         top_k_experts: decoder.top_k_experts,
         moe_intermediate_size: decoder.moe_intermediate_size,
-        hidden_activation: decoder.hidden_activation.clone(),
+        hidden_activation: decoder
+            .hidden_activation
+            .as_ref()
+            .map(|activation| activation.as_str().to_owned()),
         final_logit_softcapping: decoder.final_logit_softcapping,
     }
 }

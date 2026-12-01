@@ -20,7 +20,7 @@ impl LoadedModel {
         self.release_settled_prefill_reserve()?;
         // Validate every row before advancing any cache, including scalar rows.
         self.validate_decode_inputs(inputs)?;
-        self.validate_decode_capacity(inputs)?;
+        self.bind_decode_blocks(inputs)?;
         let result = self.decode_grouped_admitted(inputs);
         self.finish_decode(inputs, result)
     }
@@ -29,6 +29,15 @@ impl LoadedModel {
         &mut self,
         inputs: &[DecodeInput],
     ) -> Result<Vec<(NativeOutput, DecodeExecution)>> {
+        // Drafting pays only while a session decodes alone: sessions sharing
+        // a step leave speculation and join the packed pipeline.
+        if inputs.len() > 1 {
+            for input in inputs {
+                if let Some(state) = self.sessions.get_mut(&input.session) {
+                    state.speculation = None;
+                }
+            }
+        }
         let packed = self.execution.decoder()?.prefers_packed_decode(&self.stream);
         let groups =
             partition(inputs.len(), |row| packed && self.can_decode_packed_row(&inputs[row]));
@@ -37,8 +46,12 @@ impl LoadedModel {
             match group {
                 Group::Scalar(row) => {
                     let input = inputs[row].clone();
-                    let output =
-                        self.decode_admitted(input.session, input.token, &input.sampling)?;
+                    let output = self.decode_admitted(
+                        input.session,
+                        input.token,
+                        &input.sampling,
+                        input.speculation.as_ref(),
+                    )?;
                     outputs.push((row, (output, DecodeExecution::Scalar)));
                 },
                 Group::Packed(rows) => {

@@ -34,6 +34,7 @@ fn state_only_prefill_preserves_batched_logits_continuation_and_prefixes() -> Re
                                 prompt_tokens: tokens,
                                 cache_checkpoints: vec![32],
                                 block_table: BlockTable::with_block_size(16),
+                                block_moves: Vec::new(),
                                 cached_tokens: 0,
                                 generation_tokens: None,
                                 sampling_logits: SamplingLogits::Full,
@@ -51,7 +52,15 @@ fn state_only_prefill_preserves_batched_logits_continuation_and_prefixes() -> Re
                     }
                     assert!(complete);
                     for row in batch.finish()? {
-                        assert_eq!(row.native.prefix_cache_tokens, [0, 65, 32][reuse]);
+                        // A paged model's checkpoints are the runtime's blocks,
+                        // which this table without blocks lacks.
+                        let expected_cached =
+                            match (model.prefix_cache_enabled(), model.has_non_paged_state()) {
+                                (true, true) => [0, 65, 32][reuse],
+                                (true, false) => [0, 65, 0][reuse],
+                                (false, _) => 0,
+                            };
+                        assert_eq!(row.native.prefix_cache_tokens, expected_cached);
                         let NativeOutput::Logits(logits) = row.native.output else {
                             return Err(Error::InvalidPrefillBatch("expected full logits".into()));
                         };
@@ -83,7 +92,6 @@ fn state_only_prefill_preserves_batched_logits_continuation_and_prefixes() -> Re
             }
         }
         model.clear_prefix_cache();
-        assert_eq!(model.stream().paged_arenas().resident_arenas()?, 0);
         drop(model);
         std::fs::remove_dir_all(directory)?;
     }
@@ -102,11 +110,8 @@ fn state_only_materializes_cache_without_the_unused_final_output() -> Result<()>
         let (mut model, directory) = fixture::load_family_with_paging(family, 0, page_min_context)?;
         for mode in [OutputAndState, StateOnly] {
             model.stream.set_prefill_materialization(mode);
-            model.reserve_prefill_pages(32)?;
             let decoder = model.execution.decoder()?;
-            let mut cache = decoder.new_cache(model.stream())?;
-            cache.reserve(48)?;
-            cache.plan_contiguous(48);
+            let cache = decoder.new_cache(model.stream())?;
             let mut state = SessionState::new(cache);
             let hidden = step::forward_prefill_state(
                 decoder,
@@ -121,9 +126,6 @@ fn state_only_materializes_cache_without_the_unused_final_output() -> Result<()>
             assert_eq!(probe::is_materialized(&hidden)?, mode == OutputAndState);
             let mut roots = Vec::new();
             state.cache.extend_prefill_graph_roots(&mut roots);
-            if page_min_context == 128 {
-                assert!(!roots.is_empty());
-            }
             for root in roots {
                 assert!(probe::is_materialized(root)?, "persistent cache must be evaluated");
             }
@@ -132,7 +134,6 @@ fn state_only_materializes_cache_without_the_unused_final_output() -> Result<()>
             evaluation::materialize(&model, &state, &logits)?;
             assert!(logits.to_vec_f32(model.stream())?.iter().all(|v| v.is_finite()));
         }
-        assert_eq!(model.stream().paged_arenas().resident_arenas()?, 0);
         drop(model);
         std::fs::remove_dir_all(directory)?;
     }

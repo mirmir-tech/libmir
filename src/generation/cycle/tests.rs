@@ -19,6 +19,9 @@ fn injects_reasoning_exit_once_after_a_cycle() -> Result<()> {
     let mut generated = (0..168).collect::<Vec<_>>();
     generated.extend([7, 11, 13, 17, 19, 23, 29, 31].repeat(3));
     recovery.observe(&[], &generated);
+    // The exit's steps take host logits, so no backend decodes ahead with
+    // its own token before the exit tokens reach it.
+    assert_eq!(recovery.sampling(SamplingLogits::None), SamplingLogits::Full);
 
     let mut metrics = GenerationMetricsRecorder::new();
     let mut sampler = Sampler::new(SamplerConfig::default())?;

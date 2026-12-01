@@ -13,6 +13,7 @@ fn request(model: &LoadedModel, length: usize) -> PrefillRequest {
         prompt_tokens: (0..length).map(|i| u32::try_from(i % 64).unwrap_or_default()).collect(),
         cache_checkpoints: Vec::new(),
         block_table: BlockTable::with_block_size(16),
+        block_moves: Vec::new(),
         cached_tokens: 0,
         generation_tokens: None,
         sampling_logits: SamplingLogits::None,
@@ -141,7 +142,7 @@ fn finish_logits(batch: &MetalPrefillBatch, model: &mut LoadedModel) -> Result<V
     let values = logits.to_vec_f32(model.stream())?;
     model.release_session(row.request.session_id)?;
     model.flush_decode_graphs()?;
-    assert_eq!(model.stream().paged_arenas().resident_arenas()?, 0);
+    assert_eq!(model.stream().paged_arenas().resident_arenas()?, 1);
     Ok(values)
 }
 
@@ -168,7 +169,7 @@ fn interruption_yields_between_graphs_without_changing_row_indices_or_budget() -
         batch.cancel_sessions(&mut model, &[requests[0].session_id])?;
         assert_eq!(finish(&batch, &mut model, 128)?.len(), 1);
         model.flush_decode_graphs()?;
-        assert_eq!(model.stream().paged_arenas().resident_arenas()?, 0);
+        assert_eq!(model.stream().paged_arenas().resident_arenas()?, 1);
         drop(model);
         std::fs::remove_dir_all(directory)?;
     }

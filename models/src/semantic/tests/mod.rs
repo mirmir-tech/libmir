@@ -1,4 +1,9 @@
+mod cache;
 mod defaults;
+mod norms;
+mod rotary;
+mod routing;
+mod sharing;
 use std::{fs, path::PathBuf};
 
 use serde_json::json;
@@ -53,7 +58,9 @@ fn key_equals_value_applies_only_to_full_attention() -> Result<()> {
         .iter()
         .map(|layer| match &layer.mixer {
             MixerSpec::SoftmaxAttention(attention) => Some(attention.key_value_relation),
-            MixerSpec::LinearAttention(_) | MixerSpec::StateSpace(_) => None,
+            MixerSpec::LinearAttention(_)
+            | MixerSpec::StateSpace(_)
+            | MixerSpec::LatentAttention(_) => None,
         })
         .collect::<Option<Vec<_>>>();
     assert_eq!(
@@ -189,7 +196,8 @@ fn catalog(names: &[&str]) -> TensorCatalog {
             .map(|name| TensorInfo {
                 name: (*name).to_owned(),
                 file: PathBuf::new(),
-                dtype: "F32".into(),
+                container: crate::layout::WeightContainer::SafeTensors,
+                dtype: crate::weights::DenseDType::F32.into(),
                 shape: vec![4],
                 data_start: 0,
                 data_offsets: [0, 0],

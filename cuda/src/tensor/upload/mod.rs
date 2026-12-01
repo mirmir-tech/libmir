@@ -2,15 +2,24 @@ use std::{
     collections::HashMap,
     fs::File,
     io::{Read, Seek, SeekFrom},
+    path::PathBuf,
+    sync::Arc,
 };
 
-use mircuda::{Context, DeviceElement, MemoryPool, Stream, bf16, f16};
+use mircuda::{Context, DeviceElement, MemoryPool, PinnedBuffer, Stream, bf16, f16};
 use models::weights::TensorInfo;
 
-use self::pending::{PendingBuffer, PendingStorage, PendingTensor};
+use self::{
+    metadata::{ggml_blocks, metadata},
+    pending::{PendingBuffer, PendingStorage, PendingTensor},
+};
 use super::storage::{CudaTensor, CudaTensorDType, CudaTensorSet};
-use crate::{Error, Result, kernels::DenseCast};
+use crate::{
+    Error, Result,
+    kernels::{DenseCast, GgmlBlocks},
+};
 
+mod metadata;
 mod pending;
 
 const DEFAULT_STAGING_LIMIT: usize = 512 * 1024 * 1024;
@@ -23,6 +32,7 @@ pub struct TensorUploadBatch {
     pool: MemoryPool,
     pending: Vec<PendingTensor>,
     tensors: HashMap<String, CudaTensor>,
+    inline_files: HashMap<PathBuf, Arc<[u8]>>,
     staging_bytes: usize,
     staging_limit: usize,
 }
@@ -35,15 +45,25 @@ impl TensorUploadBatch {
             pool,
             pending: Vec::new(),
             tensors: HashMap::new(),
+            inline_files: HashMap::new(),
             staging_bytes: 0,
             staging_limit: DEFAULT_STAGING_LIMIT,
         }
+    }
+
+    pub(crate) fn insert_inline_file(&mut self, path: impl Into<PathBuf>, bytes: Arc<[u8]>) {
+        let _prev = self.inline_files.insert(path.into(), bytes);
     }
 
     /// Reads one payload directly into pinned memory and enqueues one H2D
     /// transfer.
     pub fn enqueue(&mut self, info: &TensorInfo) -> Result<()> {
         let (dtype, elements) = metadata(info)?;
+        // GGML blocks go to a padded allocation, which their kernels need.
+        if ggml_blocks(info).is_some() {
+            let storage = self.stage_blocks(info, elements)?;
+            return self.push(info, storage);
+        }
         let storage = match dtype {
             CudaTensorDType::F16 => PendingStorage::F16(self.stage::<f16>(info, elements)?),
             CudaTensorDType::Bf16 => PendingStorage::Bf16(self.stage::<bf16>(info, elements)?),
@@ -89,11 +109,10 @@ impl TensorUploadBatch {
         info: &TensorInfo,
         cast: &DenseCast,
     ) -> Result<()> {
-        match CudaTensorDType::parse(&info.dtype)? {
-            CudaTensorDType::F16 | CudaTensorDType::Bf16 | CudaTensorDType::F32 => {
-                self.enqueue_as_bf16(info, cast)
-            },
-            _ => self.enqueue(info),
+        if info.dtype.as_float().is_some() {
+            self.enqueue_as_bf16(info, cast)
+        } else {
+            self.enqueue(info)
         }
     }
 
@@ -150,17 +169,41 @@ impl TensorUploadBatch {
         info: &TensorInfo,
         elements: usize,
     ) -> Result<PendingBuffer<T>> {
-        let offset = info.payload_start()?;
-        let length = info.payload_bytes()?;
-        let mut file = File::open(&info.file)?;
-        file.seek(SeekFrom::Start(offset))?;
-        let mut staging = self.context.allocate_pinned::<T>(elements)?;
-        let read = staging.with_bytes_mut(|bytes| file.read_exact(bytes))?;
-        read?;
-        release_file_cache(&file, offset, length);
+        let mut staging = self.read_pinned::<T>(info, elements)?;
         let mut device = self.pool.allocate::<T>(&self.stream, elements)?;
         self.stream.copy_to_device(&mut staging, &mut device)?;
         Ok(PendingBuffer { device, staging })
+    }
+
+    fn stage_blocks(&self, info: &TensorInfo, bytes: usize) -> Result<PendingStorage> {
+        let mut staging = self.read_pinned::<u8>(info, bytes)?;
+        let mut blocks = GgmlBlocks::allocate(&self.pool, &self.stream, bytes)?;
+        self.stream.copy_to_device(&mut staging, blocks.view_mut())?;
+        Ok(PendingStorage::GgmlBlocks { blocks, staging })
+    }
+
+    fn read_pinned<T: DeviceElement>(
+        &self,
+        info: &TensorInfo,
+        elements: usize,
+    ) -> Result<PinnedBuffer<T>> {
+        let offset = info.payload_start()?;
+        let length = info.payload_bytes()?;
+        let mut staging = self.context.allocate_pinned::<T>(elements)?;
+        if let Some(inline) = self.inline_files.get(&info.file) {
+            let start = usize::try_from(offset)?;
+            let slice = inline.get(start..start + length).ok_or_else(|| {
+                Error::MissingTensor(format!("inline tensor `{}` out of bounds", info.name))
+            })?;
+            staging.with_bytes_mut(|bytes| bytes.copy_from_slice(slice))?;
+            return Ok(staging);
+        }
+        let mut file = File::open(&info.file)?;
+        file.seek(SeekFrom::Start(offset))?;
+        let read = staging.with_bytes_mut(|bytes| file.read_exact(bytes))?;
+        read?;
+        release_file_cache(&file, offset, length);
+        Ok(staging)
     }
 }
 
@@ -179,32 +222,3 @@ fn release_file_cache(file: &File, offset: u64, length: usize) {
 
 #[cfg(not(target_os = "linux"))]
 fn release_file_cache(_file: &File, _offset: u64, _length: usize) {}
-
-fn metadata(info: &TensorInfo) -> Result<(CudaTensorDType, usize)> {
-    let dtype = CudaTensorDType::parse(&info.dtype)?;
-    let elements = element_count(&info.shape, &info.name)?;
-    let actual = info.payload_bytes()?;
-    let expected = elements.checked_mul(dtype.bytes()).ok_or_else(|| Error::InvalidTensorSize {
-        name: info.name.clone(),
-        expected: usize::MAX,
-        actual,
-    })?;
-    if expected != actual {
-        return Err(Error::InvalidTensorSize {
-            name: info.name.clone(),
-            expected,
-            actual,
-        });
-    }
-    Ok((dtype, elements))
-}
-
-fn element_count(shape: &[usize], name: &str) -> Result<usize> {
-    shape.iter().try_fold(1_usize, |count, dimension| {
-        count.checked_mul(*dimension).ok_or_else(|| Error::InvalidTensorSize {
-            name: name.into(),
-            expected: usize::MAX,
-            actual: 0,
-        })
-    })
-}

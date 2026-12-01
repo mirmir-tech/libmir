@@ -3,6 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use foundation::model::ModelId;
 use runtime::backend::PrefillRequest;
 use uuid::Uuid;
 
@@ -14,7 +15,7 @@ use super::super::{
 
 #[derive(Clone)]
 pub struct MetalPrefillCohort {
-    model_id: String,
+    model_id: ModelId,
     prefixes: Arc<Mutex<HashMap<Uuid, CohortPrefix>>>,
 }
 
@@ -39,7 +40,9 @@ impl MetalPrefillCohort {
         let cached_bytes_before = loaded.prefixes.resident_bytes();
         let mut hits = 0;
         for request in requests {
-            let leased = loaded.prefixes.lease_longest(&model_id, &request.prompt_tokens)?;
+            let limit = (!request.block_table.blocks().is_empty()).then_some(request.cached_tokens);
+            let leased =
+                loaded.prefixes.lease_longest_within(&model_id, &request.prompt_tokens, limit)?;
             hits += usize::from(leased.is_some());
             if let Some(leased) = leased.as_ref() {
                 leased_groups.insert(leased.memory_group);
@@ -53,13 +56,22 @@ impl MetalPrefillCohort {
         let evicted_leases = loaded.prefixes.evict_groups(&leased_groups);
         let evicted_misses = loaded.prefixes.reserve_batch_slots(misses);
         let initially_evicted = evicted_leases || evicted_misses;
-        if initially_evicted {
+        // Snapshots of paged layers alone hold a page and logits: too little
+        // to release the allocator's cache for.
+        if initially_evicted && loaded.has_non_paged_state() {
             crate::engine::clear_memory_cache()?;
         }
-        let pressure_evicted = hits > 0 && loaded.reclaim_unleased_prefixes_for_prefill()?;
+        let pending = requests.iter().map(|request| request.prompt_tokens.len()).sum();
+        let headroom_evicted = loaded.evict_prefixes_for_headroom(
+            requests.len(),
+            pending,
+            crate::native::model::PrefillReserve::Cohort,
+        )?;
+        let pressure_evicted = headroom_evicted
+            || hits > 0 && loaded.reclaim_unleased_prefixes_for_prefill(pending)?;
         let evicted = initially_evicted || pressure_evicted;
         tracing::debug!(
-            model = model_id,
+            model = %model_id,
             rows = requests.len(),
             prefix_hits = hits,
             prefix_misses = misses,
@@ -98,7 +110,7 @@ impl MetalPrefillCohort {
         Ok(())
     }
 
-    pub(in crate::native) fn model_id(&self) -> &str {
+    pub(in crate::native) const fn model_id(&self) -> &ModelId {
         &self.model_id
     }
 }
@@ -117,11 +129,17 @@ pub(in crate::native) fn restore_prefix(
     request: &PrefillRequest,
     leased: Option<CohortPrefix>,
 ) -> Result<Option<RestoredPrefix>> {
-    match leased {
-        Some(leased) => Ok(leased.into_restored()),
-        None => Ok(loaded
+    let blocks = request.block_table.blocks();
+    let restored = match leased {
+        Some(leased) => leased.into_restored(),
+        None => loaded
             .prefixes
-            .lease_longest(&loaded.info.manifest.id, &request.prompt_tokens)?
-            .map(|lease| lease.restored)),
-    }
+            .lease_longest_within(
+                &loaded.info.manifest.id,
+                &request.prompt_tokens,
+                (!blocks.is_empty()).then_some(request.cached_tokens),
+            )?
+            .map(|lease| lease.restored),
+    };
+    Ok(restored)
 }

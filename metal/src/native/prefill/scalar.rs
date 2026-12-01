@@ -89,6 +89,7 @@ impl LoadedModel {
                     state,
                     page_size,
                     checkpoint_bytes,
+                    &self.stream,
                 )?;
             }
             if !deferred {

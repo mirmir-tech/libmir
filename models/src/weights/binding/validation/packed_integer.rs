@@ -1,7 +1,9 @@
 use super::{companion, companion_dtype, divided, invalid, projection, shape};
 use crate::{
     error::Result,
-    weights::{CompressedIntegerScaleStrategy, TensorBinding, TensorCatalog, TensorStorage},
+    weights::{
+        CompressedIntegerScaleStrategy, DenseDType, TensorBinding, TensorCatalog, TensorStorage,
+    },
 };
 
 pub(super) fn validate(
@@ -10,24 +12,17 @@ pub(super) fn validate(
     storage: &TensorStorage,
     catalog: &TensorCatalog,
 ) -> Result<()> {
-    let (TensorStorage::PackedInt8 {
+    let TensorStorage::PackedInteger {
         format,
         scales,
         shape: shape_tensor,
         zero_points,
         group_indices,
-    }
-    | TensorStorage::PackedInt4 {
-        format,
-        scales,
-        shape: shape_tensor,
-        zero_points,
-        group_indices,
-    }) = storage
+    } = storage
     else {
         return Err(invalid(&binding.source, "storage kind changed during validation"));
     };
-    if !(format.is_symmetric_channel_int8() || format.is_symmetric_group_int4())
+    if !(format.is_symmetric_channel_int8() || format.is_symmetric_group())
         || zero_points.is_some()
         || group_indices.is_some()
     {
@@ -52,7 +47,7 @@ pub(super) fn validate(
         },
     });
     companion(catalog, scales, &scale_shape)?;
-    companion_dtype(catalog, scales, format.scale_dtype.as_str())?;
+    companion_dtype(catalog, scales, &format.scale_dtype.as_dense())?;
     companion(catalog, shape_tensor, &[logical.len()])?;
-    companion_dtype(catalog, shape_tensor, "I64")
+    companion_dtype(catalog, shape_tensor, &DenseDType::I64)
 }

@@ -8,9 +8,12 @@ use models::{
 };
 
 use super::CudaPooledVisionTower;
-use crate::{CudaConfig, Result, backend::CudaBackend, checkpoint::load_vision_tensors};
+use crate::{
+    CudaConfig, Result, backend::CudaBackend, checkpoint::load_vision_tensors_with_inline,
+};
 
 #[test]
+#[ignore = "requires an idle CUDA device; measures the shared driver memory pool"]
 fn executes_a_complete_synthetic_pooled_tower_without_a_host_barrier() -> Result<()> {
     let path =
         std::env::temp_dir().join(format!("libmir-cuda-pooled-vision-{}.bin", std::process::id()));
@@ -23,8 +26,12 @@ fn executes_a_complete_synthetic_pooled_tower_without_a_host_barrier() -> Result
 
 fn execute(config: &PooledVisionConfig, catalog: &TensorCatalog) -> Result<()> {
     let backend = CudaBackend::new(CudaConfig::default())?;
-    let tensors =
-        load_vision_tensors(&backend, &VisionConfig::PooledEncoder(config.clone()), catalog)?;
+    let tensors = load_vision_tensors_with_inline(
+        &backend,
+        &VisionConfig::PooledEncoder(config.clone()),
+        catalog,
+        None,
+    )?;
     let tower = CudaPooledVisionTower::new(&backend, config.clone(), tensors)?;
     let image = PooledPreprocessedImage {
         patches: vec![1.0, 0.5, 0.0],
@@ -117,7 +124,8 @@ fn catalog(path: &Path, tensors: Vec<TestTensor>) -> Result<TensorCatalog> {
         infos.push(TensorInfo {
             name: tensor.name,
             file: path.to_owned(),
-            dtype: "BF16".into(),
+            container: models::layout::WeightContainer::SafeTensors,
+            dtype: models::weights::DenseDType::Bf16.into(),
             shape: tensor.shape,
             data_start: 0,
             data_offsets: [start, u64::try_from(payload.len())?],
@@ -169,7 +177,7 @@ fn config() -> PooledVisionConfig {
         position_embedding_size: 2,
         rms_norm_eps: 1.0e-6,
         rope_theta: 100.0,
-        hidden_activation: "gelu_pytorch_tanh".into(),
+        hidden_activation: models::layout::HiddenActivation::GeluTanh,
         use_clipped_linears: false,
         standardize: false,
         image_token_id: 1,
