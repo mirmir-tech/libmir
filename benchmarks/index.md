@@ -67,7 +67,7 @@ the cells mirmir did not complete and every cell.
 
 ## Metal
 
-mirmir 0.7 candidate (libmir `891a79b`, 2026-11-23) and MLX-LM 0.32.2, both on
+mirmir 0.7 candidate (libmir `7cf4a42`, 2026-12-01) and MLX-LM 0.32.2, both on
 MLX 0.32.4. MLX-LM runs out of GPU memory (`Insufficient Memory`, confirmed by
 a second run) in the deepest high-concurrency cells, which mirmir completes on
 the same machine; those cells are counted in the last column and left out of
@@ -75,30 +75,30 @@ the ratios.
 
 | Model | Device | PP tok/s ↑<br>mirmir / MLX-LM | TG tok/s ↑<br>mirmir / MLX-LM | TTFT ms ↓<br>mirmir / MLX-LM | MLX-LM out of memory |
 |:---|:---|---:|---:|---:|---:|
-| [Qwen3.6-35B-A3B 4-bit](qwen3.6-35b-a3b-4bit.md) | Apple M5 Pro<br>64 GiB | 2,140.0 / 1,617.8<br>132.3% · 23/34 wins | 143.40 / 105.44<br>136.0% · 33/34 wins | 5,876 / 7,526<br>0.781× · 21/34 wins | 2 of 36 |
-| [Gemma 4 26B-A4B IT 4-bit](gemma4-26b-a4b-it-4bit.md) | Apple M5 Pro<br>64 GiB | 1,903.3 / 1,595.4<br>119.3% · 21/32 wins | 104.18 / 87.63<br>118.9% · 30/32 wins | 6,075 / 7,040<br>0.863× · 19/32 wins | 4 of 36 |
-| [Qwen3.8-27B 4-bit](qwen3.8-27b-4bit.md) | Apple M5 Pro<br>64 GiB | 349.2 / 351.7<br>99.3% · 3/26 wins | 26.15 / 26.66<br>98.1% · 8/26 wins | 25,157 / 24,902<br>1.010× · 3/26 wins | 10 of 36 |
-| [Qwen3-4B BF16](qwen3-4b.md) | Apple M5 Pro<br>64 GiB | 1,725.1 / 1,738.0<br>99.3% · 13/28 wins | 54.76 / 54.67<br>100.2% · 11/28 wins | 5,947 / 5,846<br>1.017× · 13/28 wins | 8 of 36 |
+| [Qwen3.6-35B-A3B 4-bit](qwen3.6-35b-a3b-4bit.md) | Apple M5 Pro<br>64 GiB | 2,146.9 / 1,617.8<br>132.7% · 22/34 wins | 146.76 / 105.44<br>139.2% · 33/34 wins | 5,883 / 7,526<br>0.782× · 20/34 wins | 2 of 36 |
+| [Gemma 4 26B-A4B IT 4-bit](gemma4-26b-a4b-it-4bit.md) | Apple M5 Pro<br>64 GiB | 1,846.4 / 1,595.4<br>115.7% · 16/32 wins | 104.97 / 87.63<br>119.8% · 31/32 wins | 6,258 / 7,040<br>0.889× · 16/32 wins | 4 of 36 |
+| [Qwen3-4B BF16](qwen3-4b.md) | Apple M5 Pro<br>64 GiB | 1,841.5 / 1,738.0<br>106.0% · 21/28 wins | 55.33 / 54.67<br>101.2% · 18/28 wins | 5,583 / 5,846<br>0.955× · 21/28 wins | 8 of 36 |
+| [Qwen3.8-27B 4-bit](qwen3.8-27b-4bit.md) | Apple M5 Pro<br>64 GiB | 352.3 / 351.7<br>100.2% · 3/26 wins | 27.19 / 26.66<br>102.0% · 10/26 wins | 25,070 / 24,902<br>1.007× · 3/26 wins | 10 of 36 |
 
 ## Metal — GGUF
 
 mirmir serving llama.cpp's GGUF files against `llama-server` on the same
 files, llama.cpp `b1b770d90`, BF16 K/V on both. Depth 0 and 4,096 at
 concurrency 1 / 2 / 10 (Qwen3-8B Q4_K_M: five depths, four concurrencies).
-Measured with the 0.7 candidate (libmir `891a79b`, 2026-11-23); the
+Measured with the 0.7 candidate (libmir `7cf4a42`, 2026-12-01); the
 [page](gguf-metal.md) records the methodology, perplexity parity and every
 cell.
 
 | Model | Device | PP tok/s ↑<br>mirmir / llama.cpp | TG tok/s ↑<br>mirmir / llama.cpp | TTFT ms ↓<br>mirmir / llama.cpp |
 |:---|:---|---:|---:|---:|
-| [Qwen3-30B-A3B Q4_K_M](gguf-metal.md#qwen3-30b-a3b-q4_k_m) | Apple M5 Pro<br>64 GiB | 1,784.0 / 1,196.2<br>149.1% · 6/6 wins | 94.83 / 71.09<br>133.4% · 5/6 wins | 3,135 / 4,283<br>0.732× · 6/6 wins |
-| [Qwen3-30B-A3B Q8_0](gguf-metal.md#qwen3-30b-a3b-q8_0) | Apple M5 Pro<br>64 GiB | 1,647.7 / 1,104.5<br>149.2% · 6/6 wins | 78.83 / 53.47<br>147.4% · 6/6 wins | 3,349 / 4,639<br>0.722× · 6/6 wins |
-| [GPT-OSS-20B MXFP4](gguf-metal.md#gpt-oss-20b-mxfp4) | Apple M5 Pro<br>64 GiB | 2,458.7 / 1,590.8<br>154.6% · 6/6 wins | 112.69 / 96.28<br>117.0% · 2/6 wins | 2,331 / 3,433<br>0.679× · 6/6 wins |
-| [Gemma 3 12B IT Q4_K_M](gguf-metal.md#gemma-3-12b-it-q4_k_m) | Apple M5 Pro<br>64 GiB | 868.9 / 640.4<br>135.7% · 6/6 wins | 48.89 / 33.27<br>146.9% · 5/6 wins | 6,338 / 7,544<br>0.840× · 5/6 wins |
-| [Qwen3-8B Q4_K_M](gguf-metal.md#qwen3-8b-q4_k_m) | Apple M5 Pro<br>64 GiB | 926.4 / 639.1<br>145.0% · 17/17 wins | 60.92 / 42.27<br>144.1% · 15/17 wins | 5,945 / 7,993<br>0.744× · 17/17 wins |
-| [Qwen3-8B Q8_0](gguf-metal.md#qwen3-8b-q8_0) | Apple M5 Pro<br>64 GiB | 1,208.8 / 1,058.3<br>114.2% · 5/6 wins | 58.04 / 43.94<br>132.1% · 5/6 wins | 4,641 / 4,884<br>0.950× · 3/6 wins |
-| [Llama 3.1 8B Instruct Q4_K_M](gguf-metal.md#llama-31-8b-instruct-q4_k_m) | Apple M5 Pro<br>64 GiB | 1,369.4 / 1,038.6<br>131.9% · 6/6 wins | 79.78 / 53.70<br>148.6% · 4/6 wins | 4,097 / 4,601<br>0.890× · 4/6 wins |
-| [Mistral 7B Instruct v0.3 Q4_K_M](gguf-metal.md#mistral-7b-instruct-v03-q4_k_m) | Apple M5 Pro<br>64 GiB | 1,397.2 / 1,047.9<br>133.3% · 6/6 wins | 82.79 / 56.41<br>146.8% · 4/6 wins | 3,991 / 4,545<br>0.878× · 4/6 wins |
+| [Qwen3-30B-A3B Q4_K_M](gguf-metal.md#qwen3-30b-a3b-q4_k_m) | Apple M5 Pro<br>64 GiB | 1,855.9 / 1,196.2<br>155.1% · 6/6 wins | 97.19 / 71.09<br>136.7% · 5/6 wins | 3,023 / 4,283<br>0.706× · 6/6 wins |
+| [Qwen3-30B-A3B Q8_0](gguf-metal.md#qwen3-30b-a3b-q8_0) | Apple M5 Pro<br>64 GiB | 1,805.6 / 1,104.5<br>163.5% · 6/6 wins | 82.62 / 53.47<br>154.5% · 6/6 wins | 3,110 / 4,639<br>0.670× · 6/6 wins |
+| [GPT-OSS-20B MXFP4](gguf-metal.md#gpt-oss-20b-mxfp4) | Apple M5 Pro<br>64 GiB | 2,585.2 / 1,711.0<br>151.1% · 4/4 wins | 109.17 / 97.00<br>112.5% · 1/4 wins | 1,753 / 2,549<br>0.688× · 4/4 wins |
+| [Gemma 3 12B IT Q4_K_M](gguf-metal.md#gemma-3-12b-it-q4_k_m) | Apple M5 Pro<br>64 GiB | 863.9 / 640.4<br>134.9% · 6/6 wins | 50.74 / 33.27<br>152.5% · 5/6 wins | 6,460 / 7,544<br>0.856× · 5/6 wins |
+| [Qwen3-8B Q4_K_M](gguf-metal.md#qwen3-8b-q4_k_m) | Apple M5 Pro<br>64 GiB | 962.9 / 639.1<br>150.7% · 17/17 wins | 62.31 / 42.27<br>147.4% · 15/17 wins | 5,750 / 7,993<br>0.719× · 16/17 wins |
+| [Qwen3-8B Q8_0](gguf-metal.md#qwen3-8b-q8_0) | Apple M5 Pro<br>64 GiB | 1,317.3 / 1,058.3<br>124.5% · 6/6 wins | 59.71 / 43.94<br>135.9% · 5/6 wins | 4,289 / 4,884<br>0.878× · 4/6 wins |
+| [Llama 3.1 8B Instruct Q4_K_M](gguf-metal.md#llama-31-8b-instruct-q4_k_m) | Apple M5 Pro<br>64 GiB | 1,361.6 / 1,038.6<br>131.1% · 6/6 wins | 79.92 / 53.70<br>148.8% · 5/6 wins | 4,120 / 4,601<br>0.895× · 4/6 wins |
+| [Mistral 7B Instruct v0.3 Q4_K_M](gguf-metal.md#mistral-7b-instruct-v03-q4_k_m) | Apple M5 Pro<br>64 GiB | 1,432.9 / 1,047.9<br>136.7% · 6/6 wins | 84.39 / 56.41<br>149.6% · 4/6 wins | 3,885 / 4,545<br>0.855× · 4/6 wins |
 
 ## Single-request Metal diagnostics (M3 Max, earlier releases)
 
