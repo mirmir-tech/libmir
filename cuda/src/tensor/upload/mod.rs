@@ -207,8 +207,10 @@ impl TensorUploadBatch {
     }
 }
 
+/// Drops the page cache of a checkpoint range already read: on unified
+/// memory it would compete with the device allocations it was read into.
 #[cfg(target_os = "linux")]
-fn release_file_cache(file: &File, offset: u64, length: usize) {
+pub fn release_file_cache(file: &File, offset: u64, length: usize) {
     let length = u64::try_from(length).unwrap_or(u64::MAX);
     if let Err(error) = rustix::fs::fadvise(
         file,
@@ -221,4 +223,4 @@ fn release_file_cache(file: &File, offset: u64, length: usize) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn release_file_cache(_file: &File, _offset: u64, _length: usize) {}
+pub fn release_file_cache(_file: &File, _offset: u64, _length: usize) {}

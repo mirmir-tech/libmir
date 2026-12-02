@@ -5,6 +5,8 @@ use models::weights::{
 use super::canonical::canonicalize;
 
 mod individual;
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
 use crate::{
     CudaBackend, CudaTensor, CudaTensorDType, CudaTensorSet, Error, Result,
     kernels::{
@@ -107,9 +109,14 @@ impl DenseExpertWeights {
                 },
                 projection(backend, &canonicalizer, tensors, down, experts, intermediate, hidden)?,
             ),
-            RoutedExpertBindings::Individual { .. } => {
-                individual::stack(backend, tensors, bindings, experts, hidden, intermediate)?
-            },
+            RoutedExpertBindings::Individual { .. } => individual::stack(
+                backend,
+                (tensors, None),
+                bindings,
+                experts,
+                hidden,
+                intermediate,
+            )?,
             RoutedExpertBindings::UngatedStacked { .. } => {
                 return Err(Error::UnsupportedDecoderLayer(
                     "dense CUDA experts require gated stacked checkpoint bindings".into(),
