@@ -114,8 +114,9 @@ impl TensorCoreScratch {
     }
 }
 
-fn product(left: usize, right: usize) -> Result<usize> {
+/// A checked size of selected-expert scratch.
+pub(super) fn product(left: usize, right: usize) -> Result<usize> {
     left.checked_mul(right).ok_or(crate::Error::InvalidDecoderKernel(
-        "dense grouped tensor-core scratch size overflow",
+        "dense selected-expert scratch size overflow",
     ))
 }

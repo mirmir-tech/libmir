@@ -1,3 +1,5 @@
+mod scratch;
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -20,8 +22,38 @@ const SELECTED: usize = 2;
 #[test]
 #[allow(clippy::suboptimal_flops)]
 fn executes_transposed_interleaved_dense_experts_with_biases() -> Result<()> {
-    let (path, infos) = fixture()?;
     let backend = CudaBackend::new(CudaConfig::default())?;
+    let (path, weights) = weights(&backend, 1.0)?;
+    let expert0 = rounded(silu(rounded(2.5)) * rounded(2.0));
+    let expert1 = rounded(silu(rounded(3.5)) * rounded(2.0));
+    let expected =
+        rounded(rounded(8.0 * expert0 + 1.0) * 0.25 + rounded(16.0 * expert1 - 1.0) * 0.75);
+    for tokens in 1..=2 {
+        let operation = SelectedDenseMoeBf16::new(
+            &backend,
+            tokens,
+            SELECTED,
+            &weights,
+            DenseGatedActivation::SILU,
+        )?;
+        let input = copy(&backend, &vec![bf16::from_f32(1.0); tokens * HIDDEN])?;
+        let selected = copy(&backend, &[0_u32, 1].repeat(tokens))?;
+        let routing = copy(&backend, &[bf16::from_f32(0.25), bf16::from_f32(0.75)].repeat(tokens))?;
+        let mut intermediate = allocate(&backend, tokens * SELECTED * INTERMEDIATE)?;
+        let mut output = allocate(&backend, tokens * HIDDEN)?;
+        operation.execute(&input, &selected, &routing, &weights, &mut intermediate, &mut output)?;
+        for value in read(&backend, &output)? {
+            assert!((value.to_f32() - expected).abs() < 0.04);
+        }
+    }
+    fs::remove_file(path)?;
+    Ok(())
+}
+
+/// The fixture's two transposed, interleaved experts with biases, every
+/// value multiplied by `scale`.
+fn weights(backend: &CudaBackend, scale: f32) -> Result<(PathBuf, DenseExpertWeights)> {
+    let (path, infos) = fixture(scale)?;
     let mut upload = backend.begin_tensor_upload();
     for info in &infos {
         upload.enqueue(info)?;
@@ -46,42 +78,23 @@ fn executes_transposed_interleaved_dense_experts_with_biases() -> Result<()> {
         vec![BindingTransform::StackedExperts { count: EXPERTS }, BindingTransform::Transpose],
     );
     let weights = DenseExpertWeights::load(
-        &backend,
+        backend,
         &tensors,
         RoutedExpertBindings::InterleavedGateUp { gate_up: &gate_up, down: &down },
         EXPERTS,
         HIDDEN,
         INTERMEDIATE,
     )?;
-    let expert0 = rounded(silu(rounded(2.5)) * rounded(2.0));
-    let expert1 = rounded(silu(rounded(3.5)) * rounded(2.0));
-    let expected =
-        rounded(rounded(8.0 * expert0 + 1.0) * 0.25 + rounded(16.0 * expert1 - 1.0) * 0.75);
-    for tokens in 1..=2 {
-        let mut operation = SelectedDenseMoeBf16::new(
-            &backend,
-            tokens,
-            SELECTED,
-            &weights,
-            DenseGatedActivation::SILU,
-        )?;
-        let input = copy(&backend, &vec![bf16::from_f32(1.0); tokens * HIDDEN])?;
-        let selected = copy(&backend, &[0_u32, 1].repeat(tokens))?;
-        let routing = copy(&backend, &[bf16::from_f32(0.25), bf16::from_f32(0.75)].repeat(tokens))?;
-        let mut intermediate = allocate(&backend, tokens * SELECTED * INTERMEDIATE)?;
-        let mut output = allocate(&backend, tokens * HIDDEN)?;
-        operation.execute(&input, &selected, &routing, &weights, &mut intermediate, &mut output)?;
-        for value in read(&backend, &output)? {
-            assert!((value.to_f32() - expected).abs() < 0.04);
-        }
-    }
-    fs::remove_file(path)?;
-    Ok(())
+    Ok((path, weights))
 }
 
-fn fixture() -> Result<(PathBuf, [TensorInfo; 4])> {
-    let path =
-        std::env::temp_dir().join(format!("libmir-cuda-selected-dense-{}.bin", std::process::id()));
+fn fixture(scale: f32) -> Result<(PathBuf, [TensorInfo; 4])> {
+    // Tests run in parallel: every fixture gets its own file.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let push = |bytes: &mut Vec<u8>, value: f32| push(bytes, value * scale);
+    let index = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = std::env::temp_dir()
+        .join(format!("libmir-cuda-selected-dense-{}-{index}.bin", std::process::id()));
     let mut bytes = Vec::new();
     for expert in 0..EXPERTS {
         let gate = if expert == 0 {

@@ -24,11 +24,22 @@ pub(super) fn warm_concurrency(
     rows: usize,
 ) -> Result<()> {
     let block_size = execution.template.cache_config().block_size;
-    let chunk = execution.prefill_chunk_tokens;
-    let tokens = chunk.saturating_mul(WARM_SESSION_CHUNKS);
-    // Every row decodes once per batch width, so the tables grow by `rows`.
-    let blocks_per_session =
-        tokens.saturating_add(rows).div_ceil(block_size.max(1)).saturating_add(1);
+    let Some(shape) = WarmShape::fit(
+        execution.prefill_chunk_tokens,
+        rows,
+        block_size,
+        execution.template.max_sequence_blocks(),
+    ) else {
+        // No session fits a sequence's table: the budget falls back to the
+        // estimated session cost.
+        return Ok(());
+    };
+    let WarmShape { chunk, tokens, blocks_per_session } = shape;
+    // The provisional cache may hold fewer blocks than every session at once
+    // (it never exceeds the estimate-based size, which a large model keeps
+    // small); the sessions then share pages, whose contents nothing reads
+    // back but these throwaway sessions.
+    let arena = usize::try_from(execution.template.cache_config().block_count)?.max(1);
     let prompt = vec![1_u32; tokens];
     let model = ModelHandle {
         id: "warm-concurrency".into(),
@@ -42,7 +53,7 @@ pub(super) fn warm_concurrency(
             let mut table = runtime::kv::BlockTable::with_block_size(block_size);
             let first_block = row.saturating_mul(blocks_per_session);
             for block in first_block..first_block.saturating_add(blocks_per_session) {
-                table.push(runtime::kv::BlockId(u32::try_from(block)?));
+                table.push(runtime::kv::BlockId(u32::try_from(block % arena)?));
             }
             table.set_token_len(tokens);
             let request = PrefillRequest {
@@ -56,19 +67,19 @@ pub(super) fn warm_concurrency(
                 generation_tokens: None,
                 sampling_logits: SamplingLogits::None,
             };
-            for index in 0..WARM_SESSION_CHUNKS {
-                let offset = index.saturating_mul(chunk);
+            for offset in (0..tokens).step_by(chunk) {
+                let end = offset.saturating_add(chunk).min(tokens);
                 let mut chunk_table = table.clone();
-                chunk_table.set_token_len(offset.saturating_add(chunk));
+                chunk_table.set_token_len(end);
                 super::batch::prefill(
                     execution,
                     backend,
                     &[PrefillChunk {
                         request: &request,
-                        tokens: &prompt[offset..offset.saturating_add(chunk)],
+                        tokens: &prompt[offset..end],
                         offset,
                         table: &chunk_table,
-                        final_chunk: index + 1 == WARM_SESSION_CHUNKS,
+                        final_chunk: end == tokens,
                     }],
                 )?;
             }
@@ -107,4 +118,59 @@ pub(super) fn warm_concurrency(
     }
     execution.checkpoints.clear();
     result
+}
+
+/// The throwaway sessions' geometry: up to two prefill chunks each, bounded
+/// so a session's table, grown by one decode block per row, stays within the
+/// blocks one sequence may address (the model context or the provisional
+/// capacity, whichever is smaller).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct WarmShape {
+    chunk: usize,
+    tokens: usize,
+    blocks_per_session: usize,
+}
+
+impl WarmShape {
+    fn fit(chunk: usize, rows: usize, block_size: usize, max_blocks: usize) -> Option<Self> {
+        let block_size = block_size.max(1);
+        // Every row decodes once per batch width, so the tables grow by
+        // `rows` tokens, plus one block of slack.
+        let room = max_blocks.checked_sub(1)?.checked_mul(block_size)?.checked_sub(rows)?;
+        let tokens = chunk.saturating_mul(WARM_SESSION_CHUNKS).min(room);
+        (tokens > 0 && chunk > 0).then(|| Self {
+            chunk,
+            tokens,
+            blocks_per_session: tokens.saturating_add(rows).div_ceil(block_size).saturating_add(1),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WARM_SESSION_CHUNKS, WarmShape};
+
+    #[test]
+    fn warm_sessions_fit_the_sequence_table() -> Result<(), &'static str> {
+        // A long context: two full chunks and their decode tokens.
+        let wide = WarmShape::fit(2_096, 16, 16, 65_536);
+        assert_eq!(
+            wide,
+            Some(WarmShape {
+                chunk: 2_096,
+                tokens: 4_192,
+                blocks_per_session: 264
+            })
+        );
+        // A 4,096-token context (256 blocks): the sessions shrink to the
+        // table, decode tokens and the slack block included.
+        let narrow = WarmShape::fit(2_096, 16, 16, 256).ok_or("a 4,096-token table fits")?;
+        assert!(narrow.blocks_per_session <= 256);
+        assert_eq!(narrow.tokens, 255 * 16 - 16);
+        assert!(narrow.tokens < 2_096 * WARM_SESSION_CHUNKS);
+        // A table too small for even the decode tokens warms nothing.
+        assert_eq!(WarmShape::fit(2_096, 16, 16, 1), None);
+        assert_eq!(WarmShape::fit(2_096, 64, 16, 4), None);
+        Ok(())
+    }
 }

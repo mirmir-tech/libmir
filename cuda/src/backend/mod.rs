@@ -165,6 +165,8 @@ struct CudaRuntime {
     >,
     kimi_delta_scratch:
         scratch_pool::ScratchPool<gated_delta::KimiDeltaScratchKey, gated_delta::KimiDeltaScratch>,
+    selected_dense_scratch:
+        scratch_pool::ScratchPool<linear::SelectedDenseScratchKey, linear::SelectedDenseScratch>,
     gated_delta_batches: scratch_pool::ScratchPool<
         gated_delta::GatedDeltaBatchKey,
         gated_delta::CudaGatedDeltaBatchState,
