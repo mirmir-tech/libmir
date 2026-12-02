@@ -52,7 +52,7 @@ fn layer(stream: &Stream) -> Result<LatentAttention> {
         },
         output: linear(HIDDEN, HEADS * VALUE, 5, stream)?,
         rotary: LatentRotary {
-            wavelengths,
+            wavelengths: Some(wavelengths),
             dimensions: ROPE,
             traditional: true,
             factor: 1.0,

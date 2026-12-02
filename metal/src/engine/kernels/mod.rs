@@ -198,6 +198,7 @@ pub(super) struct Kernels {
     direct_fp8: direct_fp8::DirectFp8Kernel,
     direct_fp8_embedding: direct_fp8::embedding::DirectFp8EmbeddingKernel,
     gated_delta_gates: mirtal::MetalKernel<4, 2>,
+    kimi_delta_gates: mirtal::MetalKernel<3, 1>,
     expert_group: expert::group::ExpertGroupKernel,
     #[cfg(test)]
     expert_group_aligned: expert::group::aligned::AlignedGroup,

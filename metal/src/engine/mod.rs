@@ -21,6 +21,7 @@ mod gated_delta;
 mod gated_full_attention;
 mod graph;
 mod kernels;
+mod kimi_delta;
 mod kv;
 mod latent_attention;
 mod layer_norm;
@@ -67,6 +68,7 @@ pub(crate) use fused::{
 };
 pub use gated_delta::{GatedDeltaInputs, GatedDeltaLayer, GatedDeltaLayerConfig, GatedDeltaState};
 pub use gated_full_attention::{GatedFullAttention, GatedFullAttentionConfig};
+pub use kimi_delta::KimiDeltaLayer;
 pub use kv::{KvCache, KvContext, PageLayout, PagedKvContext, PagedScales};
 pub(crate) use kv::{
     KvPageFormat, NATIVE_PAGED_ATTENTION_MIN_CONTEXT, PagedArenaPool, PagedContextMode,

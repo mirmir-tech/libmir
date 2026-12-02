@@ -19,6 +19,23 @@ mirtal::metal_kernel! {
     }
 }
 
+mirtal::metal_kernel! {
+    fn kimi_delta_gates {
+        name: "mirmir_kimi_delta_gates",
+        templates: [CHANNELS: int = 4096, DK: int = 128],
+        inputs: [alpha: float, a_log: float, dt_bias: float],
+        outputs: [decay: f32],
+        source: file "kernels/kimi_delta_gates.metal",
+        header: inline "",
+        row_contiguous: true,
+        atomic_outputs: false,
+    }
+}
+
+pub(super) fn new_kimi_delta_gates_kernel() -> Result<mirtal::MetalKernel<3, 1>> {
+    Ok(kimi_delta_gates()?)
+}
+
 pub(super) fn new_gated_delta_gates_kernel() -> Result<mirtal::MetalKernel<4, 2>> {
     Ok(gated_delta_gates()?)
 }
@@ -73,6 +90,34 @@ impl Kernels {
             &mirtal::Dispatch::new([alpha.len(), 1, 1], [256, 1, 1])
                 .templates([template("HV", dimensions[2])?]),
         )?)
+    }
+
+    /// Kimi Delta Attention's decay `exp(-exp(A_log[h]) · softplus(alpha +
+    /// dt_bias))` per key channel: alpha `[.., H, Dk]`, `A_log` one per head,
+    /// `dt_bias` one per channel.
+    pub(crate) fn kimi_delta_gates(
+        &self,
+        stream: &mirtal::Stream,
+        inputs: [&mirtal::Array; 3],
+    ) -> Result<mirtal::Array> {
+        let [alpha, a_log, dt_bias] = inputs;
+        let shape = alpha.shape()?;
+        let dimensions = shape.dimensions();
+        let (heads, key) = match dimensions {
+            [.., heads, key] => (*heads, *key),
+            _ => return Err(Error::InvalidModel("Kimi Delta gate input has no heads".into())),
+        };
+        if a_log.len() != heads || dt_bias.len() != heads * key {
+            return Err(Error::InvalidModel("Kimi Delta gate shapes are incompatible".into()));
+        }
+        let [decay] = self.kimi_delta_gates.dispatch(
+            stream,
+            inputs,
+            &[mirtal::OutputSpec::new(shape.clone(), mirtal::DType::Float32)],
+            &mirtal::Dispatch::new([alpha.len(), 1, 1], [256, 1, 1])
+                .templates([template("CHANNELS", heads * key)?, template("DK", key)?]),
+        )?;
+        Ok(decay)
     }
 
     pub(crate) fn gated_delta_recurrence(
