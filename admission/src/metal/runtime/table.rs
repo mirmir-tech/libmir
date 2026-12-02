@@ -128,9 +128,11 @@ pub(super) fn capabilities(runtime: MetalDecoderRuntime) -> Operations {
                 .normalizations(&[QkNormalization::None])
                 .features_except(&refusing(&[Feature::StateSpaceFree]))
         },
+        // Latent attention, alone or between Kimi Delta Attention layers
+        // (Kimi Linear).
         MetalDecoderRuntime::LatentAttention => none
             .scales(&[Unit], values, sources)
-            .layers([MixerKind::Latent], &[Block::Dense, Block::SharedRouted])
+            .layers([MixerKind::Latent, MixerKind::Linear], &[Block::Dense, Block::SharedRouted])
             .activations(Dense, &[SwiGlu, GeluTanh])
             .activations(Expert, &[SwiGlu])
             .activations(Shared, &[SwiGlu])
