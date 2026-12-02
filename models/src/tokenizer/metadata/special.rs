@@ -4,7 +4,7 @@ use std::{
     path::Path,
 };
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::token::TokenConfig;
 use crate::error::Result;
@@ -17,17 +17,23 @@ pub(super) struct SpecialTokens {
     pub(super) eos: Vec<String>,
 }
 
+/// Reads `tokenizer_config.json` and then `special_tokens_map.json`. As in
+/// Hugging Face, a field the tokenizer config sets wins: Kimi-Linear's map
+/// still names `[extra_id_249]`-style tokens its tiktoken vocabulary lacks.
 pub(super) fn read(paths: [Option<&Path>; 2]) -> Result<SpecialTokens> {
-    let mut tokens = BTreeMap::new();
-    let mut eos = BTreeSet::new();
+    let mut merged = Map::new();
     for path in paths.into_iter().flatten() {
         let value: Value = serde_json::from_str(&fs::read_to_string(path)?)?;
-        collect(&value, &mut tokens, &mut eos)?;
+        let Value::Object(fields) = value else {
+            continue;
+        };
+        for field in SPECIAL_FIELDS {
+            if let Some(value) = fields.get(*field).filter(|value| !value.is_null()) {
+                let _kept = merged.entry(*field).or_insert_with(|| value.clone());
+            }
+        }
     }
-    Ok(SpecialTokens {
-        tokens: tokens.into_values().collect(),
-        eos: eos.into_iter().collect(),
-    })
+    read_value(&Value::Object(merged))
 }
 
 pub(super) fn read_value(value: &Value) -> Result<SpecialTokens> {
@@ -85,7 +91,7 @@ fn collect_value(value: &Value, tokens: &mut BTreeMap<String, TokenConfig>) -> R
 mod tests {
     use serde_json::json;
 
-    use super::collect;
+    use super::{collect, read};
     use crate::error::Result;
 
     #[test]
@@ -102,6 +108,33 @@ mod tests {
         assert!(tokens.contains_key("</s>"));
         assert!(tokens.contains_key("<image>"));
         assert_eq!(eos, std::collections::BTreeSet::from(["</s>".into()]));
+        Ok(())
+    }
+
+    #[test]
+    fn the_tokenizer_config_wins_over_the_special_tokens_map() -> Result<()> {
+        let directory =
+            std::env::temp_dir().join(format!("libmir-special-tokens-{}", std::process::id()));
+        std::fs::create_dir_all(&directory)?;
+        let config = directory.join("tokenizer_config.json");
+        let map = directory.join("special_tokens_map.json");
+        std::fs::write(
+            &config,
+            r#"{"eos_token": "[EOS]", "unk_token": "[UNK]", "additional_special_tokens": ["<|im_end|>"]}"#,
+        )?;
+        std::fs::write(
+            &map,
+            r#"{"eos_token": "[EOS]", "unk_token": "[extra_id_249]", "pad_token": "[PAD]", "additional_special_tokens": ["[end_header_id]"]}"#,
+        )?;
+
+        let special = read([Some(&config), Some(&map)]);
+        std::fs::remove_dir_all(&directory)?;
+        let special = special?;
+
+        let contents =
+            special.tokens.iter().map(|token| token.content.as_str()).collect::<Vec<_>>();
+        assert_eq!(contents, ["<|im_end|>", "[EOS]", "[PAD]", "[UNK]"]);
+        assert_eq!(special.eos, ["[EOS]"]);
         Ok(())
     }
 }
