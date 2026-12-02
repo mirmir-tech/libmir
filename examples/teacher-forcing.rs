@@ -7,7 +7,8 @@
 //! reference is written by `benchmarks/tools/nemotron/greedy_oracle.py`.
 //! Options: `untuned` disables timing-based kernel selection, so repeated
 //! runs execute the same kernels; `chunk=N` sets the prefill chunk; and
-//! `records=N` replays only the first `N` references.
+//! `records=N` replays only the first `N` references; and `reserve=P` keeps
+//! `P` percent of device memory free when sizing the model.
 #![allow(clippy::print_stdout)]
 
 use std::{collections::HashMap, env, fs, path::PathBuf};
@@ -53,6 +54,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             #[cfg(not(feature = "cuda"))]
             let _ = chunk;
+        } else if let Some(percent) = option.strip_prefix("reserve=") {
+            config.memory.reserve_percent = Some(percent.parse()?);
         } else if option == "untuned" {
             #[cfg(feature = "cuda")]
             {
