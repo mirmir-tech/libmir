@@ -3,7 +3,7 @@
 mirmir serving llama.cpp's GGUF files directly on Apple Silicon, against
 llama.cpp's own `llama-server` on the same files.
 
-Measured on 2026-12-01 with the 0.7 candidate (libmir `7cf4a42`). llama.cpp's
+Measured on 2026-12-01 with mirmir 0.7.0 (libmir `7cf4a42`). llama.cpp's
 cells are its 2026-11-17 run of the same files and settings; llama.cpp is
 unchanged since.
 
@@ -20,7 +20,7 @@ unchanged since.
 | Cache | Prefix |
 | Latency | API |
 | Runs | 1 warm-up + 3 measured |
-| mirmir | 0.7 candidate, libmir `7cf4a42`, mirtal `1cb944b`, MLX 0.32.4 |
+| mirmir | 0.7.0, libmir `7cf4a42`, mirtal `1cb944b`, MLX 0.32.4 |
 | Reference | llama.cpp `b1b770d90` `llama-server -ngl 99 -fa on --kv-unified -ctk bf16 -ctv bf16`, one slot per concurrent request, sharing a unified K/V pool of the capacity mirmir resolved for the model |
 | K/V cache | BF16 on both engines |
 | Aggregation | Geometric mean over cells both engines completed |
@@ -111,7 +111,7 @@ GGUF file `Qwen3-30B-A3B-Q8_0.gguf`; 6 of 6 cells completed on both engines.
 GGUF file `gpt-oss-20b-MXFP4.gguf`; 4 of 6 cells completed on both engines.
 At depth 4,096, concurrency 2, one response held 124 tokens instead of 128:
 mirmir stopped a detected reasoning loop, and the harness counts only the
-tokens its streamed content chunks carry. The 0.7 candidate's 2026-11-23 run
+tokens its streamed content chunks carry. An earlier GGUF build's 2026-11-23 run
 returned such responses too, before the harness checked exact lengths. The
 cell is incomplete, and the cell after it at concurrency 10 was not run.
 

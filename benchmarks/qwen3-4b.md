@@ -83,7 +83,7 @@ matches vLLM on load rows (95–104% PP) and trails on reuse prompt processing
 | Machine | Apple M5 Pro |
 | Memory | 64 GiB unified |
 | macOS | 27.2.1 |
-| mirmir | 0.7 candidate (libmir `7cf4a42`, 2026-12-01), MLX 0.32.4 |
+| mirmir | 0.7.0 (libmir `7cf4a42`, 2026-12-01), MLX 0.32.4 |
 | Reference | MLX-LM 0.32.2, MLX 0.32.4 |
 | mirmir cells | 36 |
 | Reference cells | 28 |

@@ -67,7 +67,7 @@ the cells mirmir did not complete and every cell.
 
 ## Metal
 
-mirmir 0.7 candidate (libmir `7cf4a42`, 2026-12-01) and MLX-LM 0.32.2, both on
+mirmir 0.7.0 (libmir `7cf4a42`, 2026-12-01) and MLX-LM 0.32.2, both on
 MLX 0.32.4. MLX-LM runs out of GPU memory (`Insufficient Memory`, confirmed by
 a second run) in the deepest high-concurrency cells, which mirmir completes on
 the same machine; those cells are counted in the last column and left out of
@@ -85,7 +85,7 @@ the ratios.
 mirmir serving llama.cpp's GGUF files against `llama-server` on the same
 files, llama.cpp `b1b770d90`, BF16 K/V on both. Depth 0 and 4,096 at
 concurrency 1 / 2 / 10 (Qwen3-8B Q4_K_M: five depths, four concurrencies).
-Measured with the 0.7 candidate (libmir `7cf4a42`, 2026-12-01); the
+Measured with mirmir 0.7.0 (libmir `7cf4a42`, 2026-12-01); the
 [page](gguf-metal.md) records the methodology, perplexity parity and every
 cell.
 
