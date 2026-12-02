@@ -160,6 +160,17 @@ pub enum LinearAttentionTensorRole {
     BetaProjection,
     Norm,
     OutputProjection,
+    /// Kimi Delta Attention's own convolutions over its query, key and value
+    /// projections (which bind as attention projections).
+    QueryConvolution,
+    KeyConvolution,
+    ValueConvolution,
+    /// Kimi Delta Attention's low-rank decay projection (`f_a`, `f_b`).
+    DecayDown,
+    DecayUp,
+    /// Kimi Delta Attention's low-rank output gate projection (`g_a`, `g_b`).
+    GateDown,
+    GateUp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -214,6 +225,7 @@ pub enum LatentProjectionRole {
     Output,
 }
 
+mod kimi;
 mod paired;
 mod parse;
 mod prediction;

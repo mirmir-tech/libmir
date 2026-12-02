@@ -4,12 +4,13 @@ use super::{
     LogicalTensorRole, StateSpaceTensorRole,
 };
 use crate::semantic::{
-    AttentionOutputSpec, DecoderLayerSpec, FeedForwardSpec, MixerSpec, QkNormalization,
-    SemanticModelSpec,
+    AttentionOutputSpec, DecoderLayerSpec, FeedForwardSpec, LinearAttentionKindSpec, MixerSpec,
+    QkNormalization, SemanticModelSpec,
 };
 
 mod clamped;
 mod feed_forward;
+mod kimi;
 mod latent;
 mod per_layer;
 mod prediction;
@@ -64,6 +65,9 @@ fn layer(
         LayerTensorRole::LayerScale => Some(vec![1]),
         LayerTensorRole::PerLayerInput { tensor } => per_layer::input(spec, *tensor),
         LayerTensorRole::AttentionProjection { projection } => {
+            if let MixerSpec::LinearAttention(linear) = &layer.mixer {
+                return kimi::projection(linear, hidden, *projection);
+            }
             let MixerSpec::SoftmaxAttention(attention) = &layer.mixer else {
                 return latent::projection(&layer.mixer, hidden, *projection);
             };
@@ -141,6 +145,9 @@ fn linear_attention(
     let MixerSpec::LinearAttention(linear) = mixer else {
         return None;
     };
+    if let LinearAttentionKindSpec::KimiDelta { gate_rank } = linear.kind {
+        return kimi::tensor(linear, gate_rank, hidden, tensor);
+    }
     let key = linear.key_heads.checked_mul(linear.key_head_dim)?;
     let value = linear.value_heads.checked_mul(linear.value_head_dim)?;
     let mixed_width = key.checked_mul(2)?.checked_add(value)?;
@@ -158,6 +165,13 @@ fn linear_attention(
         },
         LinearAttentionTensorRole::Norm => vec![linear.value_head_dim],
         LinearAttentionTensorRole::OutputProjection => vec![hidden, value],
+        LinearAttentionTensorRole::QueryConvolution
+        | LinearAttentionTensorRole::KeyConvolution
+        | LinearAttentionTensorRole::ValueConvolution
+        | LinearAttentionTensorRole::DecayDown
+        | LinearAttentionTensorRole::DecayUp
+        | LinearAttentionTensorRole::GateDown
+        | LinearAttentionTensorRole::GateUp => return None,
     })
 }
 

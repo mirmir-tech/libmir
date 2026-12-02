@@ -178,12 +178,13 @@ pub(super) fn layer(suffix: &str) -> LayerTensorRole {
         "mixer.in_proj.weight" => state_space(StateSpaceTensorRole::InputProjection),
         "mixer.norm.weight" => state_space(StateSpaceTensorRole::GatedNorm),
         "mixer.out_proj.weight" => state_space(StateSpaceTensorRole::OutputProjection),
-        "mixer.gate.e_score_correction_bias" | "mlp.gate.e_score_correction_bias" => {
-            LayerTensorRole::RouterCorrectionBias
-        },
+        "mixer.gate.e_score_correction_bias"
+        | "mlp.gate.e_score_correction_bias"
+        | "mlp.e_score_correction_bias" => LayerTensorRole::RouterCorrectionBias,
         "mixer.fc1_latent_proj.weight" => latent(LatentProjectionRole::Input),
         "mixer.fc2_latent_proj.weight" => latent(LatentProjectionRole::Output),
         _ => per_layer_input(suffix)
+            .or_else(|| super::kimi::kimi_delta(suffix))
             .or_else(|| individual_expert(suffix))
             .unwrap_or_else(|| LayerTensorRole::Auxiliary { path: suffix.to_owned() }),
     }
@@ -229,9 +230,10 @@ fn individual_expert(suffix: &str) -> Option<LayerTensorRole> {
     let (expert_index, projection) = remainder.split_once('.')?;
     let expert_index = expert_index.parse().ok()?;
     let projection = match projection {
-        "gate_proj.weight" => ExpertProjectionRole::Gate,
-        "up_proj.weight" => ExpertProjectionRole::Up,
-        "down_proj.weight" => ExpertProjectionRole::Down,
+        // Mixtral's names, which Kimi Linear keeps: w1 gates, w3 goes up.
+        "gate_proj.weight" | "w1.weight" => ExpertProjectionRole::Gate,
+        "up_proj.weight" | "w3.weight" => ExpertProjectionRole::Up,
+        "down_proj.weight" | "w2.weight" => ExpertProjectionRole::Down,
         _ => return None,
     };
     Some(expert(Some(expert_index), projection))
