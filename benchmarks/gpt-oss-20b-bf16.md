@@ -45,11 +45,16 @@
 | mirmir cells | 52 |
 | Reference cells | 52 |
 
+The headline covers the 28 plain and load cells. The 24 reuse cells are left
+out: vLLM's prefix cache missed in them, so they compare mirmir's cached
+prefixes with vLLM's cold prefills (see below). Over all 52 cells the ratios
+would read PP 199.6%, TG 188.0% and TTFT 0.613×, which overstates mirmir's lead.
+
 | Metric | mirmir | vLLM | Ratio | Cell wins |
 |:---|---:|---:|---:|---:|
-| PP tok/s | 2,315.1 | 1,159.8 | 199.6% | 34/52 |
-| TG tok/s | 36.64 | 19.49 | 188.0% | 49/52 |
-| TTFT ms | 8,285 | 13,525 | 0.613× | 27/52 |
+| PP tok/s | 2,768.1 | 2,931.3 | 94.4% | 11/28 |
+| TG tok/s | 33.85 | 19.11 | 177.1% | 27/28 |
+| TTFT ms | 17,522 | 13,404 | 1.307× | 5/28 |
 
 | Depth | Phase | PP mirmir | PP vLLM | PP % | TG mirmir | TG vLLM | TG % | TTFT mirmir ms | TTFT vLLM ms | TTFT × |
 |---:|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -72,8 +77,8 @@ Both engines serve ten sequences with prefix caching enabled; every one of the
 runs this model on its Triton attention backend, because its FlashInfer
 decode kernel for attention sinks has no build for this GPU, and it reported a
 prefix cache hit rate of under 3% throughout: its reuse cells are cold
-prefills, so the reuse rows and the headline overstate mirmir's lead. The
-load rows are the fair comparison: mirmir is at 78–100% of vLLM's prompt
+prefills, so the reuse rows overstate mirmir's lead and the headline leaves
+them out. The load rows are the fair comparison: mirmir is at 78–100% of vLLM's prompt
 processing up to 32,768 tokens of depth and 116–130% at 65,535 and 100,000,
 and leads decode on every load row (116–269%). A CUDA prefill wave now holds
 every admitted row (AD-030); the table published earlier the same day had

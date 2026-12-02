@@ -3,7 +3,8 @@
 mirmir serving llama.cpp's GGUF files directly on NVIDIA GB10, against
 llama.cpp's own `llama-server` on the same files.
 
-> **Status.** Measured on 2026-11-23 with libmir `891a79b`. llama.cpp did not
+> **Status.** Measured on 2026-11-23 with the CUDA code released as 0.7.0
+> (libmir `891a79b` before the release squash). llama.cpp did not
 > change between the runs this page draws on, so its cells for seven of the
 > first eight models and for Mistral Small 4 come from earlier measurements of
 > the same build on the same machine (2026-11-16 and 2026-11-21); Qwen3-8B
@@ -22,7 +23,7 @@ llama.cpp's own `llama-server` on the same files.
 | Cache | Prefix |
 | Latency | API |
 | Runs | 1 warm-up + 3 measured; the 2026-11-16 Qwen3-30B-A3B, GPT-OSS, Gemma 3, Llama 3.1 and Mistral 7B references and the Mistral Small 4 reference: 1 warm-up + 2 measured |
-| mirmir | 0.6.2, libmir `891a79b`, mircuda `fc3df90`, mirtal `0531428`, mirmir `9a0a73c` |
+| mirmir | 0.7.0 CUDA code, measured before the release squash: libmir `891a79b`, mircuda `fc3df90`, mirtal `0531428`, mirmir `9a0a73c` |
 | Reference | llama.cpp `b1b770d` `llama-server -ngl 99 -fa on --kv-unified`, one slot per concurrent request, sharing a unified K/V pool: the capacity mirmir resolved for the model in this run, 360,448 tokens in the earlier references |
 | K/V cache | mirmir BF16; llama.cpp its default F16, which on CUDA is faster than its BF16 (on four models measured both ways, llama.cpp's generation fell 9–30% with BF16 K/V) |
 | Aggregation | Geometric mean over cells both engines completed |
