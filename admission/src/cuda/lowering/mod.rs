@@ -15,7 +15,6 @@ use crate::{
     },
 };
 
-mod linear;
 mod repeated;
 
 pub use repeated::{RepeatedLayer, YarnRotary};
@@ -54,7 +53,7 @@ impl CudaDecoderPlan {
     pub fn lower(spec: &SemanticModelSpec, declared_attention_scale: Option<f64>) -> Result<Self> {
         let decoder = &spec.decoder;
         let layers = decoder.layers.iter().map(lower_layer).collect::<Result<Vec<_>>>()?;
-        linear::linear_neighbours(&decoder.layers)?;
+        crate::lowering::linear::linear_neighbours(&decoder.layers)?;
         let repeated = RepeatedLayer::of(spec, &layers).map(Box::new);
         let mut features = lower_features(spec, declared_attention_scale)?;
         if repeated.is_none() {
@@ -108,7 +107,7 @@ fn lower_layer(layer: &DecoderLayerSpec) -> Result<CudaLayer> {
         latent_kernel(geometry).map_err(refuse)?;
     }
     if let MixerSpec::LinearAttention(linear) = &layer.mixer {
-        linear::kimi_delta_kernel(linear).map_err(refuse)?;
+        crate::lowering::linear::kimi_delta_kernel(linear).map_err(refuse)?;
     }
     if let MixerSpec::LatentAttention(latent) = &layer.mixer {
         // The latent kernels rotate the key part other than by Llama 3's

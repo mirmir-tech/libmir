@@ -1,20 +1,18 @@
-//! Linear attention on CUDA: Gated `DeltaNet` beside softmax attention
-//! (Qwen3-Next, Qwen3.5) and Kimi Delta Attention between latent attention
-//! layers (Kimi Linear), each only where its runtime loads it, and Kimi Delta
-//! Attention only in the geometry its kernels take.
+//! Linear attention on Metal and CUDA alike: Gated `DeltaNet` beside softmax
+//! attention (Qwen3-Next, Qwen3.5) and Kimi Delta Attention between latent
+//! attention layers (Kimi Linear), each only where its runtime loads it, and
+//! Kimi Delta Attention only in the geometry its kernels take.
 
 use models::semantic::{DecoderLayerSpec, LinearAttentionKindSpec, LinearAttentionSpec, MixerSpec};
 
 use crate::{ArchitectureError, Result, Unlowerable};
 
 /// The widest key channel row a delta kernel lane set holds: eight slots of
-/// 32 lanes.
+/// 32 lanes (each backend's kernel spreads a row over one SIMD group).
 const KIMI_DELTA_MAX_HEAD_DIM: usize = 256;
 
 /// Refuses a Kimi Delta Attention layer the kernels cannot run.
-pub(super) fn kimi_delta_kernel(
-    spec: &LinearAttentionSpec,
-) -> std::result::Result<(), Unlowerable> {
+pub fn kimi_delta_kernel(spec: &LinearAttentionSpec) -> std::result::Result<(), Unlowerable> {
     let LinearAttentionKindSpec::KimiDelta { .. } = spec.kind else {
         return Ok(());
     };
@@ -36,9 +34,9 @@ pub(super) fn kimi_delta_kernel(
     }
 }
 
-/// Refuses linear attention beside mixers no CUDA runtime loads it with:
+/// Refuses linear attention beside mixers no runtime loads it with:
 /// Gated `DeltaNet` between latent layers, Kimi Delta Attention without them.
-pub(super) fn linear_neighbours(layers: &[DecoderLayerSpec]) -> Result<()> {
+pub fn linear_neighbours(layers: &[DecoderLayerSpec]) -> Result<()> {
     let latent = layers.iter().any(|layer| matches!(layer.mixer, MixerSpec::LatentAttention(_)));
     let refusal = layers.iter().find_map(|layer| {
         let MixerSpec::LinearAttention(linear) = &layer.mixer else {

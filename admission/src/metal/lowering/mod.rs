@@ -2,14 +2,19 @@
 //! compute.
 
 use models::semantic::{
-    DecoderLayerSpec, NormPlacement, NormalizationKind, NormalizationSpec, SemanticModelSpec,
+    DecoderLayerSpec, MixerSpec, NormPlacement, NormalizationKind, NormalizationSpec,
+    SemanticModelSpec,
 };
 
 use crate::{
     ArchitectureError, Constant, Result, Unlowerable,
     capability::Operations,
     decoder::{DecoderFeatures, lower_features},
-    lowering::{FeedForwardLowering, MixerLowering, lower_feed_forward},
+    lowering::{
+        FeedForwardLowering, MixerLowering,
+        linear::{kimi_delta_kernel, linear_neighbours},
+        lower_feed_forward,
+    },
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,6 +38,12 @@ pub struct LayerLowering {
 }
 
 pub fn lower_layer(layer: &DecoderLayerSpec) -> Result<LayerLowering> {
+    if let MixerSpec::LinearAttention(linear) = &layer.mixer {
+        kimi_delta_kernel(linear).map_err(|feature| ArchitectureError::Unlowerable {
+            layer: Some(layer.index),
+            feature,
+        })?;
+    }
     Ok(LayerLowering {
         index: layer.index,
         input_norm: lower_normalization(Some(layer.index), layer.input_norm)?,
@@ -53,6 +64,7 @@ pub(super) struct Lowered {
 
 impl Lowered {
     pub fn lower(spec: &SemanticModelSpec, declared_attention_scale: Option<f64>) -> Result<Self> {
+        linear_neighbours(&spec.decoder.layers)?;
         Ok(Self {
             layers: spec.decoder.layers.iter().map(lower_layer).collect::<Result<_>>()?,
             final_norm: lower_normalization(None, spec.decoder.final_norm)?,

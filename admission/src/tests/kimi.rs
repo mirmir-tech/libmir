@@ -77,7 +77,7 @@ fn refusal(feature: Unlowerable) -> ArchitectureError {
 }
 
 /// Heads the delta kernels do not hold, or unequal key and value heads, stop
-/// at CUDA's admission rather than at its loader.
+/// at admission on both backends rather than at their loaders.
 #[test]
 fn refuses_kimi_delta_heads_without_a_kernel() -> AnyResult<()> {
     for (heads, dims) in [((4, 4), (48, 48)), ((4, 4), (512, 512)), ((2, 4), (64, 64))] {
@@ -86,38 +86,35 @@ fn refuses_kimi_delta_heads_without_a_kernel() -> AnyResult<()> {
             (linear.key_heads, linear.value_heads) = heads;
             (linear.key_head_dim, linear.value_head_dim) = dims;
         });
-        assert_eq!(
-            cuda::admit(&task, Some(&semantic)).err(),
-            Some(refusal(Unlowerable::KimiDeltaGeometry {
-                key_heads: heads.0,
-                value_heads: heads.1,
-                key_head_dim: dims.0,
-                value_head_dim: dims.1,
-            }))
-        );
+        let expected = Some(refusal(Unlowerable::KimiDeltaGeometry {
+            key_heads: heads.0,
+            value_heads: heads.1,
+            key_head_dim: dims.0,
+            value_head_dim: dims.1,
+        }));
+        assert_eq!(cuda::admit(&task, Some(&semantic)).err(), expected);
+        assert_eq!(metal::admit(&task, Some(&semantic)).err(), expected);
     }
     Ok(())
 }
 
 /// Gated `DeltaNet` between latent layers and Kimi Delta Attention without
-/// them have no CUDA runtime that loads them.
+/// them have no runtime that loads them, on either backend.
 #[test]
 fn refuses_linear_layers_beside_the_wrong_mixers() -> AnyResult<()> {
     let (task, mut semantic) = kimi_contract()?;
     linear_layers(&mut semantic, |linear| linear.kind = LinearAttentionKindSpec::GatedDelta);
-    assert_eq!(
-        cuda::admit(&task, Some(&semantic)).err(),
-        Some(refusal(Unlowerable::GatedDeltaBesideLatent))
-    );
+    let expected = Some(refusal(Unlowerable::GatedDeltaBesideLatent));
+    assert_eq!(cuda::admit(&task, Some(&semantic)).err(), expected);
+    assert_eq!(metal::admit(&task, Some(&semantic)).err(), expected);
 
     let (task, mut semantic) = kimi_contract()?;
     let delta = semantic.decoder.layers[0].mixer.clone();
     for layer in &mut semantic.decoder.layers {
         layer.mixer = delta.clone();
     }
-    assert_eq!(
-        cuda::admit(&task, Some(&semantic)).err(),
-        Some(refusal(Unlowerable::KimiDeltaWithoutLatent))
-    );
+    let expected = Some(refusal(Unlowerable::KimiDeltaWithoutLatent));
+    assert_eq!(cuda::admit(&task, Some(&semantic)).err(), expected);
+    assert_eq!(metal::admit(&task, Some(&semantic)).err(), expected);
     Ok(())
 }
