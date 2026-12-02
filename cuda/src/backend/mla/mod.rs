@@ -9,7 +9,6 @@ mod scratch;
 mod weights;
 
 pub use execution::CudaLatentAttentionExecution;
-use mircuda::DeviceBuffer;
 use models::{
     layout::{DecoderConfig, RotaryPairing},
     semantic::{DecoderLayerSpec, MixerSpec, QueryTemperature, RotaryPairingSpec},
@@ -34,9 +33,9 @@ pub(super) struct LatentGeometry {
     pub(super) rope_dim: usize,
     pub(super) nope_dim: usize,
     pub(super) value_dim: usize,
-    pub(super) rotary_pairing: RotaryPairing,
+    /// `None` when the rope part never rotates.
+    pub(super) rotary_pairing: Option<RotaryPairing>,
     pub(super) latent_epsilon: f32,
-    pub(super) rope_scale: f32,
     pub(super) softmax_scale: f32,
     pub(super) temperature: Option<QueryTemperature>,
 }
@@ -77,8 +76,9 @@ pub struct CudaLatentAttentionLayer {
     weights: LatentWeights,
     /// Tokens of one cache block.
     block_size: usize,
-    /// `[rope_dim / 2]` rotary inverse frequencies.
-    inverse_frequencies: DeviceBuffer<f32>,
+    /// The rope part's rotation; `None` exactly when the geometry has no
+    /// rotary pairing.
+    rotary: Option<rotary::DeviceRotary>,
     feed_forward: Option<NormedFeedForward>,
 }
 
@@ -111,8 +111,7 @@ impl CudaLatentAttentionLayer {
                 feature,
             },
         )?;
-        let (frequencies, rope_scale) =
-            rotary::frequencies(&latent.position, latent.rope_head_dim)?;
+        let rotary = rotary::load(backend, &latent.position, latent.rope_head_dim)?;
         let epsilon: f32 = decoder.rms_norm_eps.to_string().parse()?;
         #[allow(clippy::cast_possible_truncation)]
         let geometry = LatentGeometry {
@@ -122,12 +121,11 @@ impl CudaLatentAttentionLayer {
             rope_dim: latent.rope_head_dim,
             nope_dim: latent.nope_head_dim,
             value_dim: latent.value_head_dim,
-            rotary_pairing: match latent.rotary_pairing {
+            rotary_pairing: rotary.as_ref().map(|_| match latent.rotary_pairing {
                 RotaryPairingSpec::Interleaved => RotaryPairing::Interleaved,
                 RotaryPairingSpec::Halves => RotaryPairing::Halves,
-            },
+            }),
             latent_epsilon: latent.latent_normalization.epsilon as f32,
-            rope_scale,
             softmax_scale: latent.scale as f32,
             temperature: latent.query_temperature,
         };
@@ -145,11 +143,6 @@ impl CudaLatentAttentionLayer {
                 bindings.feed_forward,
             )?,
         };
-        let mut staging = backend.inner.context.allocate_pinned(frequencies.len())?;
-        staging.copy_from_slice(&frequencies)?;
-        let mut inverse_frequencies =
-            backend.inner.pool.allocate(&backend.inner.stream, frequencies.len())?;
-        backend.inner.stream.copy_to_device(&mut staging, &mut inverse_frequencies)?;
         Ok(Self {
             backend: backend.clone(),
             norm: LayerNormConfig {
@@ -165,13 +158,13 @@ impl CudaLatentAttentionLayer {
                 bindings.attention,
             )?,
             block_size: cache.block_size,
-            inverse_frequencies,
+            rotary,
             feed_forward: Some(feed_forward),
         })
     }
 
     /// The layer's latent cache over `cache` blocks: one BF16 row of latent
-    /// and rotary key per token.
+    /// and rope key per token.
     pub(in crate::backend) fn storage(&self, cache: CacheConfig) -> KvStorageSpec {
         KvStorageSpec {
             value_head_dim: 0,

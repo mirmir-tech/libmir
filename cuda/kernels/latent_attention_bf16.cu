@@ -5,7 +5,8 @@
 // [LIBMIR_LATENT_RANK ; LIBMIR_LATENT_ROPE]. A query row has the same layout
 // (the absorbed position-free query, then the rotated query), so attention is
 // multi-query attention whose values are the first LIBMIR_LATENT_RANK columns
-// of the key rows.
+// of the key rows. With LIBMIR_LATENT_UNROTATED the rope part keeps its
+// projected values (Kimi Linear's `mla_use_nope`).
 
 #ifndef LIBMIR_LATENT_RANK
 #error "LIBMIR_LATENT_RANK must be defined"
@@ -79,6 +80,49 @@ __device__ __forceinline__ float block_sum(float value, float* scratch) {
   return scratch[0];
 }
 
+#ifdef LIBMIR_LATENT_UNROTATED
+// `prepare` for latent attention whose rope part never rotates (Kimi
+// Linear's `mla_use_nope`): normalizes the latent and stores the cache row
+// with the shared key as projected, and copies every head's rope query as
+// projected into the attention query.
+extern "C" __global__ void libmir_cuda_latent_prepare_unrotated_bf16(
+    const __nv_bfloat16* query, const __nv_bfloat16* latent,
+    const __nv_bfloat16* norm_weight, const unsigned int* slot_mapping,
+    __nv_bfloat16* attention_query, unsigned char* pages, unsigned int tokens,
+    unsigned int heads, unsigned int nope_dim, float epsilon) {
+  __shared__ float scratch[32];
+  const unsigned int token = blockIdx.x;
+  if (token >= tokens) return;
+  const __nv_bfloat16* source = latent + token * LATENT_ROW;
+  float squares = 0.0f;
+  for (unsigned int d = threadIdx.x; d < LIBMIR_LATENT_RANK; d += blockDim.x) {
+    const float value = __bfloat162float(source[d]);
+    squares = fmaf(value, value, squares);
+  }
+  const float inverse_rms =
+      rsqrtf(block_sum(squares, scratch) / LIBMIR_LATENT_RANK + epsilon);
+  const unsigned int slot = slot_mapping[token];
+  if (slot != NO_SLOT) {
+    __nv_bfloat16* row =
+        reinterpret_cast<__nv_bfloat16*>(pages) + size_t(slot) * LATENT_ROW;
+    for (unsigned int d = threadIdx.x; d < LIBMIR_LATENT_RANK; d += blockDim.x) {
+      row[d] = __float2bfloat16_rn(__bfloat162float(source[d]) * inverse_rms *
+                                   __bfloat162float(norm_weight[d]));
+    }
+    for (unsigned int d = threadIdx.x; d < LIBMIR_LATENT_ROPE; d += blockDim.x) {
+      row[LIBMIR_LATENT_RANK + d] = source[LIBMIR_LATENT_RANK + d];
+    }
+  }
+  const unsigned int query_width = nope_dim + LIBMIR_LATENT_ROPE;
+  for (unsigned int index = threadIdx.x; index < heads * LIBMIR_LATENT_ROPE;
+       index += blockDim.x) {
+    const size_t query_row = size_t(token) * heads + index / LIBMIR_LATENT_ROPE;
+    const unsigned int d = index % LIBMIR_LATENT_ROPE;
+    attention_query[query_row * LATENT_ROW + LIBMIR_LATENT_RANK + d] =
+        query[query_row * query_width + nope_dim + d];
+  }
+}
+#else
 // One block per token: normalizes the latent, rotates the shared key and every
 // head's rotary query, stores the cache row at the token's slot (none for
 // `NO_SLOT`: padding, or a shared page that already holds it) and fills the
@@ -132,6 +176,7 @@ extern "C" __global__ void libmir_cuda_latent_prepare_bf16(
            cosine * rope_scale, sine * rope_scale);
   }
 }
+#endif
 
 // Llama 4 attention temperature: the query at `position` scales by
 // `1 + beta · ln(1 + floor(position / window))`; a zero window leaves it.

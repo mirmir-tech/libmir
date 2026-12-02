@@ -120,24 +120,17 @@ fn takes_latent_temperature_only_from_position_zero() -> AnyResult<()> {
     Ok(())
 }
 
-/// CUDA's latent kernels rotate a key part, so latent attention without
-/// positions is refused at admission there; Metal attends over the unrotated
-/// part as Kimi Linear's `mla_use_nope` does.
+/// Latent attention without positions (Kimi Linear's `mla_use_nope`)
+/// attends over its unrotated rope part on CUDA and on Metal.
 #[test]
-fn admits_unrotated_latent_attention_on_metal_only() -> AnyResult<()> {
+fn admits_unrotated_latent_attention() -> AnyResult<()> {
     let (task, mut semantic) = latent_contract("softmax")?;
     for layer in &mut semantic.decoder.layers {
         if let MixerSpec::LatentAttention(latent) = &mut layer.mixer {
             latent.position = PositionEncodingSpec::None;
         }
     }
-    assert_eq!(
-        cuda::admit(&task, Some(&semantic)).err(),
-        Some(ArchitectureError::Unlowerable {
-            layer: Some(0),
-            feature: Unlowerable::LatentRotary
-        })
-    );
+    assert!(cuda::admit(&task, Some(&semantic)).is_ok());
     assert!(metal::admit(&task, Some(&semantic)).is_ok());
     Ok(())
 }

@@ -1,3 +1,4 @@
+mod kimi;
 mod latent;
 mod state_space;
 use architecture::cuda::CudaLayer;
@@ -15,7 +16,10 @@ use crate::{
     AffineGatedFullAttentionWeights, CudaAffineGatedDeltaLayer, CudaAffineGatedDeltaMoeLayer,
     CudaAffineGatedFullAttention, CudaAffineGatedFullAttentionMoeLayer, CudaBackend, CudaTensor,
     CudaTensorDType, CudaTensorSet, Error, Result,
-    backend::feed_forward::{FeedForward, LayerNormConfig},
+    backend::{
+        feed_forward::{FeedForward, LayerNormConfig},
+        hybrid_layer::LinearMixer,
+    },
 };
 
 pub(super) fn build_layer(
@@ -81,7 +85,9 @@ pub(super) fn build_layer(
             CudaAffineGatedDeltaMoeLayer::compose(
                 backend,
                 config,
-                CudaAffineGatedDeltaLayer::new(backend, attention, weights)?,
+                LinearMixer::GatedDelta(Box::new(CudaAffineGatedDeltaLayer::new(
+                    backend, attention, weights,
+                )?)),
                 feed_forward,
                 required_norm(tensors, &bindings.input_norm.source, decoder.hidden_size)?,
                 required_norm(tensors, &bindings.post_attention_norm.source, decoder.hidden_size)?,

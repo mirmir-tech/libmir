@@ -111,7 +111,7 @@ fn expanded_prefill_matches_expanded_attention() -> Result<()> {
         let geometry = LatentAttentionSpec {
             latent_rank: 256,
             nope_dim: 64,
-            ..spec(heads, RotaryPairing::Interleaved, 257, 1)
+            ..spec(heads, Some(RotaryPairing::Interleaved), 257, 1)
         };
         run(&Scenario {
             spec: geometry,
@@ -136,7 +136,7 @@ fn packed_expanded_prefill_matches_expanded_attention() -> Result<()> {
             LatentAttentionSpec {
                 latent_rank: 256,
                 nope_dim: 64,
-                ..spec(10, RotaryPairing::Interleaved, 290, 1)
+                ..spec(10, Some(RotaryPairing::Interleaved), 290, 1)
             },
             LatentUpLayout::Fused,
         ),
@@ -144,7 +144,7 @@ fn packed_expanded_prefill_matches_expanded_attention() -> Result<()> {
             LatentAttentionSpec {
                 latent_rank: 256,
                 nope_dim: 128,
-                ..spec(16, RotaryPairing::Interleaved, 290, 1)
+                ..spec(16, Some(RotaryPairing::Interleaved), 290, 1)
             },
             LatentUpLayout::Split,
         ),

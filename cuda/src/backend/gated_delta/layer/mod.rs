@@ -10,10 +10,11 @@ pub(in crate::backend) use scratch::{GatedDeltaScratch, GatedDeltaScratchKey};
 mod segments;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
-mod weights;
+pub(super) mod weights;
 
 pub use execution::CudaAffineGatedDeltaExecution;
 use models::layout::{LinearAttentionConfig, LinearAttentionLayout};
+pub(super) use segments::{RowSegment, row_segments};
 pub use weights::AffineGatedDeltaLayerWeights;
 
 use super::{CudaGatedDeltaState, GatedDeltaStateConfig};

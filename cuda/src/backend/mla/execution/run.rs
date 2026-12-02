@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     Error, PagedKvCache, Result,
-    kernels::{LatentAttentionInputs, LatentAttentionLayer, LatentCacheView},
+    kernels::{LatentAttentionInputs, LatentAttentionLayer, LatentCacheView, LatentRotary},
 };
 
 impl CudaLatentAttentionExecution {
@@ -62,9 +62,11 @@ impl CudaLatentAttentionExecution {
         let layer = LatentAttentionLayer {
             latent_norm: bf16_buffer(&weights.key_value_norm)?,
             up: weights.up.weights(),
-            inverse_frequencies: &self.layer.inverse_frequencies,
+            rotary: self.layer.rotary.as_ref().map(|rotary| LatentRotary {
+                inverse_frequencies: &rotary.inverse_frequencies,
+                scale: rotary.scale,
+            }),
             epsilon: self.geometry.latent_epsilon,
-            rope_scale: self.geometry.rope_scale,
             softmax_scale: self.geometry.softmax_scale,
             temperature: self.geometry.temperature,
         };

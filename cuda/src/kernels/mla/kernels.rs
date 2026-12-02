@@ -20,6 +20,24 @@ cuda_export!(
 );
 
 cuda_export!(
+    pub(crate) LatentPrepareUnrotatedKernel = "libmir_cuda_latent_prepare_unrotated_bf16"(
+        query: &DeviceBuffer<bf16>, latent: &DeviceBuffer<bf16>,
+        norm_weight: &DeviceBuffer<bf16>, slot_mapping: &DeviceBuffer<u32>,
+        attention_query: &mut DeviceBuffer<bf16>, pages: &mut DeviceBuffer<u8>,
+        tokens: u32, heads: u32, nope_dim: u32, epsilon: f32,
+    )
+);
+
+/// The kernel that stores every token's cache row and fills the rope part of
+/// its attention query: rotated, or as projected for latent attention whose
+/// rope part never rotates.
+#[derive(Clone, Debug)]
+pub(super) enum LatentPrepare {
+    Rotated(TypedKernel<LatentPrepareKernel>),
+    Unrotated(TypedKernel<LatentPrepareUnrotatedKernel>),
+}
+
+cuda_export!(
     pub(crate) LatentSplitKernel = "libmir_cuda_latent_attention_split_bf16"(
         query: &DeviceBuffer<bf16>, pages: &DeviceBuffer<u8>,
         block_tables: &DeviceBuffer<u32>, query_sequences: &DeviceBuffer<u32>,

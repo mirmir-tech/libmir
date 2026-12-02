@@ -7,7 +7,7 @@ use models::layout::RotaryPairing;
 use super::{
     super::{
         LatentAbsorption, LatentAttention, LatentAttentionInputs, LatentAttentionLayer,
-        LatentAttentionSpec, LatentCacheView, LatentUpLayout, LatentUpWeights,
+        LatentAttentionSpec, LatentCacheView, LatentRotary, LatentUpLayout, LatentUpWeights,
     },
     fixture::{Runtime, Values},
 };
@@ -39,7 +39,7 @@ fn decode(runtime: &Runtime, heads: usize, context: usize, splits: usize) -> Res
         rope_dim: 64,
         nope_dim: 128,
         value_dim: 128,
-        rotary_pairing: RotaryPairing::Interleaved,
+        rotary_pairing: Some(RotaryPairing::Interleaved),
         block_size: 16,
         max_queries: 1,
         splits,
@@ -57,9 +57,11 @@ fn decode(runtime: &Runtime, heads: usize, context: usize, splits: usize) -> Res
     let layer = LatentAttentionLayer {
         latent_norm: &latent_norm,
         up: LatentUpWeights::Fused(&key_value_up),
-        inverse_frequencies: &inverse_frequencies,
+        rotary: Some(LatentRotary {
+            inverse_frequencies: &inverse_frequencies,
+            scale: 1.0,
+        }),
         epsilon: 1e-6,
-        rope_scale: 1.0,
         softmax_scale: 0.07,
         temperature: None,
     };

@@ -59,7 +59,8 @@ pub use embedding::{AffineQuantizedEmbedding, Bf16Embedding};
 use gated_delta::workspace::CudaGatedDeltaWorkspace;
 pub use gated_delta::{
     AffineGatedDeltaLayerConfig, AffineGatedDeltaLayerWeights, CudaAffineGatedDeltaExecution,
-    CudaAffineGatedDeltaLayer, CudaGatedDeltaState, GatedDeltaInputs, GatedDeltaStateConfig,
+    CudaAffineGatedDeltaLayer, CudaGatedDeltaState, CudaKimiDeltaExecution, CudaKimiDeltaLayer,
+    GatedDeltaInputs, GatedDeltaStateConfig, KimiDeltaLayerConfig, KimiDeltaLayerWeights,
 };
 pub use gated_full_attention::{
     AffineGatedFullAttentionConfig, AffineGatedFullAttentionMoeLayerConfig,
@@ -162,6 +163,8 @@ struct CudaRuntime {
         gated_full_attention::GatedAttentionScratchKey,
         gated_full_attention::GatedAttentionScratch,
     >,
+    kimi_delta_scratch:
+        scratch_pool::ScratchPool<gated_delta::KimiDeltaScratchKey, gated_delta::KimiDeltaScratch>,
     gated_delta_batches: scratch_pool::ScratchPool<
         gated_delta::GatedDeltaBatchKey,
         gated_delta::CudaGatedDeltaBatchState,

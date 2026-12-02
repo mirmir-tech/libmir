@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use models::{
     execution::TaskExecutionPlan,
-    layout::DecoderConfig,
+    layout::{AttentionLayerType, DecoderConfig},
     semantic::SemanticModelSpec,
     weights::{
         LayerTensorRole, TensorBinding, TensorCatalog, TensorInfo, TensorStorage, WeightBindingPlan,
@@ -119,7 +119,10 @@ fn shared_routed_source<'a>(
     for layer in 0..decoder.num_hidden_layers {
         if decoder.state_space.is_some() {
             names.extend(bindings.state_space_hybrid_layer(layer)?.physical_sources());
-        } else if decoder.latent.is_some() {
+        } else if decoder.latent.is_some()
+            && decoder.layer_type(layer) == AttentionLayerType::Latent
+        {
+            // Kimi Linear's delta layers between latent ones bind as mixed.
             names.extend(bindings.latent_decoder_layer(layer)?.physical_sources());
         } else {
             names.extend(bindings.mixed_decoder_layer(layer)?.physical_sources());

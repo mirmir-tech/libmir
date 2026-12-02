@@ -1,6 +1,6 @@
-use super::CudaAffineGatedDeltaMoeLayer;
+use super::{CudaAffineGatedDeltaMoeLayer, LinearMixer};
 use crate::{
-    CudaAffineGatedDeltaLayer, CudaBackend, CudaTensor, Error, Result,
+    CudaBackend, CudaTensor, Error, Result,
     backend::feed_forward::{FeedForward, LayerNormConfig},
 };
 
@@ -8,7 +8,7 @@ impl CudaAffineGatedDeltaMoeLayer {
     pub(in crate::backend) fn compose(
         backend: &CudaBackend,
         config: LayerNormConfig,
-        attention: CudaAffineGatedDeltaLayer,
+        attention: LinearMixer,
         moe: FeedForward,
         input_norm: CudaTensor,
         post_attention_norm: CudaTensor,
