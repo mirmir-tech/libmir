@@ -36,10 +36,7 @@ impl DecoderConfig {
         let mut config = Self::from_value(&layout.read_config()?)?;
         if let Some(path) = layout.configuration_path.as_deref() {
             let value = crate::layout::json::read(path)?;
-            if let Some(context) = optional_usize(
-                &value,
-                &["max_position_embeddings", "max_sequence_length", "seq_length"],
-            )? {
+            if let Some(context) = fields::declared_context(&value)? {
                 config.max_position_embeddings = config.max_position_embeddings.max(context);
             }
         }

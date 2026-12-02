@@ -84,8 +84,14 @@ pub(super) fn query_key_rows_interleaved(decoder: &Value) -> Result<bool> {
 }
 
 pub(super) fn max_position_embeddings(decoder: &Value) -> Result<usize> {
-    let names = ["max_position_embeddings", "max_sequence_length", "seq_length", "n_positions"];
-    Ok(optional_usize(decoder, &names)?.unwrap_or(4096))
+    Ok(declared_context(decoder)?.unwrap_or(4096))
+}
+
+/// The context `section` declares: a position limit, else a plausible
+/// `model_max_length`.
+pub(super) fn declared_context(section: &Value) -> Result<Option<usize>> {
+    use crate::layout::metadata::{POSITION_KEYS, model_max_length};
+    Ok(optional_usize(section, &POSITION_KEYS)?.or_else(|| model_max_length(section)))
 }
 
 pub(super) fn rms_norm_eps(decoder: &Value) -> Result<f64> {

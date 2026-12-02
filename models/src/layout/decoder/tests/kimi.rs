@@ -58,6 +58,20 @@ fn reads_kimi_linear_delta_and_unrotated_latent_layers() -> Result<()> {
     Ok(())
 }
 
+/// Kimi Linear declares its context only as `model_max_length`; a tokenizer
+/// sentinel there declares nothing and leaves the default.
+#[test]
+fn reads_the_context_from_model_max_length_but_not_a_sentinel() -> Result<()> {
+    let mut config = kimi_linear();
+    config["model_max_length"] = json!(1_048_576);
+    assert_eq!(DecoderConfig::from_value(&config)?.max_position_embeddings, 1_048_576);
+    for sentinel in [json!(1e30), json!(1_000_000_000_000_000_u64)] {
+        config["model_max_length"] = sentinel;
+        assert_eq!(DecoderConfig::from_value(&config)?.max_position_embeddings, 4096);
+    }
+    Ok(())
+}
+
 #[test]
 fn refuses_kimi_layer_lists_that_miss_or_repeat_a_layer() {
     for lists in [

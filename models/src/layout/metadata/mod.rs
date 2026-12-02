@@ -5,6 +5,10 @@ use serde_json::Value;
 
 use crate::{error::Result, layout::ModelLayout};
 
+mod context;
+use context::read_context_len;
+pub(in crate::layout) use context::{POSITION_KEYS, model_max_length};
+
 #[derive(Debug, Clone)]
 pub struct ModelMetadata {
     pub architectures: Vec<String>,
@@ -63,17 +67,6 @@ fn read_architectures(value: &Value) -> Vec<String> {
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect()
-}
-
-fn read_context_len(value: &Value) -> Result<Option<usize>> {
-    for section in config_sections(value) {
-        for key in ["max_position_embeddings", "max_sequence_length", "seq_length", "n_positions"] {
-            if let Some(raw) = section.get(key).and_then(Value::as_u64) {
-                return Ok(Some(usize::try_from(raw)?));
-            }
-        }
-    }
-    Ok(None)
 }
 
 fn config_sections(value: &Value) -> Vec<&Value> {
