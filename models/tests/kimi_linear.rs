@@ -25,16 +25,12 @@ fn discovers_kimi_linear_delta_and_latent_layers() -> Result<(), Box<dyn std::er
         MixerSpec::LatentAttention(latent) => latent.position == PositionEncodingSpec::None,
         _ => false,
     }));
-    let roles = contract
+    let bound = contract
         .bindings
         .tensors
         .iter()
         .filter(|binding| binding.source.contains("layers.0."))
-        .map(|binding| format!("{:?} <- {}", binding.role, binding.source))
-        .collect::<Vec<_>>();
-    for role in &roles {
-        println!("{role}");
-    }
-    assert!(!roles.is_empty(), "layer 0 bound no tensors");
+        .count();
+    assert!(bound > 0, "layer 0 bound no tensors");
     Ok(())
 }

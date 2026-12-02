@@ -51,6 +51,6 @@ pub(super) fn projection(
         AttentionProjectionRole::Query | AttentionProjectionRole::Key => vec![key, hidden],
         AttentionProjectionRole::Value => vec![value, hidden],
         AttentionProjectionRole::Output => vec![hidden, value],
-        _ => return None,
+        AttentionProjectionRole::Qkv => return None,
     })
 }
