@@ -1,5 +1,7 @@
 #[cfg(test)]
 pub(in crate::engine) mod experiment;
+#[cfg(test)]
+mod tests;
 
 use super::{Kernels, template};
 use crate::engine::{Error, Result};
@@ -84,7 +86,7 @@ impl Kernels {
         let value_shape = value.shape()?;
         let key_dimensions = key_shape.dimensions().to_vec();
         let value_dimensions = value_shape.dimensions().to_vec();
-        validate_recurrence(inputs, &key_dimensions, &value_dimensions)?;
+        let channel_decay = validate_recurrence(inputs, &key_dimensions, &value_dimensions)?;
         Ok(self.gated_delta_recurrence.dispatch(
             stream,
             inputs,
@@ -109,6 +111,7 @@ impl Kernels {
                 template("STEPS", value_dimensions[1])?,
                 mirtal::TemplateArg::bool("TRAIL", states == RecurrenceStates::Trail),
                 template("STATES", value_dimensions[0] * value_dimensions[2])?,
+                mirtal::TemplateArg::bool("CHANNEL_DECAY", channel_decay),
             ]),
         )?)
     }
@@ -149,22 +152,33 @@ impl Kernels {
     }
 }
 
-fn validate_recurrence(inputs: [&mirtal::Array; 6], key: &[usize], value: &[usize]) -> Result<()> {
+/// Validates a recurrence's shapes and returns whether its decay is per key
+/// channel (`[B, T, HV, DK]`) rather than per head (`[B, T, HV]`).
+fn validate_recurrence(
+    inputs: [&mirtal::Array; 6],
+    key: &[usize],
+    value: &[usize],
+) -> Result<bool> {
     let [query, keys, _, decay, update, state] = inputs;
     let ranks = key.len() == 4 && value.len() == 4;
     let expected_state = ranks.then(|| [value[0], value[2], value[3], key[3]]);
     let state_shape = state.shape()?;
+    let decay_shape = decay.shape()?;
+    let update_shape = update.shape()?;
+    let heads = ranks.then(|| [value[0], value[1], value[2]]);
+    let channels = ranks.then(|| [value[0], value[1], value[2], key[3]]);
+    let channel_decay = channels.is_some_and(|shape| decay_shape.dimensions() == shape);
     if query.shape()? != keys.shape()?
         || !ranks
         || key[0..2] != value[0..2]
         || !key[3].is_multiple_of(32)
-        || decay.shape()? != update.shape()?
-        || decay.shape()?.dimensions() != [value[0], value[1], value[2]]
+        || heads.is_none_or(|shape| update_shape.dimensions() != shape)
+        || !(channel_decay || heads.is_some_and(|shape| decay_shape.dimensions() == shape))
         || expected_state.as_ref().is_none_or(|shape| state_shape.dimensions() != shape)
     {
         return Err(Error::InvalidModel("Gated Delta recurrence shapes are incompatible".into()));
     }
-    Ok(())
+    Ok(channel_decay)
 }
 
 fn validate_decode(inputs: [&mirtal::Array; 8], query: &[usize], value: &[usize]) -> Result<()> {
