@@ -73,6 +73,7 @@ fn admits_linear_attention_through_the_dense_mixed_runtime() -> Result<()> {
         key_head_dim: 4,
         value_head_dim: 4,
         output: AttentionOutputSpec::Direct,
+        kind: models::semantic::LinearAttentionKindSpec::GatedDelta,
     });
 
     assert_eq!(lower_layer(&spec.decoder.layers[0])?.mixer, MixerLowering::Linear);

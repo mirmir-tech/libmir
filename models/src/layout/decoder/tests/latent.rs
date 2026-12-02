@@ -86,7 +86,10 @@ fn reads_deepseek_v2_lite_latent_attention() -> Result<()> {
 
     assert_eq!(attention.query_rank, None);
     assert_eq!((attention.key_value_rank, attention.cached_width()), (512, 576));
-    assert_eq!((decoder.head_dim, attention.rotary_pairing), (192, RotaryPairing::Interleaved));
+    assert_eq!(
+        (decoder.head_dim, attention.rotary_pairing),
+        (192, Some(RotaryPairing::Interleaved))
+    );
     assert!(close(
         attention.scale,
         192_f64.sqrt().recip() * yarn_mscale(40.0, 0.707).powi(2)

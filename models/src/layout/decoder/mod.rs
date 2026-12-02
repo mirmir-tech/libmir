@@ -12,7 +12,8 @@ pub use attention::AttentionLayerType;
 pub use experts::RoutedExpertsConfig;
 pub use features::{
     AttentionOutput, LINEAR_ATTENTION_LAYOUT, LINEAR_ATTENTION_LAYOUT_LLAMA_CPP,
-    LinearAttentionConfig, LinearAttentionLayout, PerLayerInputConfig, RotaryEmbeddingLayout,
+    LinearAttentionConfig, LinearAttentionKind, LinearAttentionLayout, PerLayerInputConfig,
+    RotaryEmbeddingLayout,
 };
 pub use latent::{LatentAttentionConfig, LatentDecoderConfig, RotaryPairing};
 pub use parse::{QUERY_KEY_ROWS, QUERY_KEY_ROWS_INTERLEAVED};

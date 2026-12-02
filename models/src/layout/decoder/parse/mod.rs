@@ -28,7 +28,8 @@ pub const QUERY_KEY_ROWS_INTERLEAVED: &str = "rope_interleaved";
 
 /// The names checkpoints give their routed-expert count and top-k.
 const EXPERT_COUNT: &[&str] = &["num_experts", "num_local_experts", "n_routed_experts"];
-const EXPERTS_PER_TOKEN: &[&str] = &["top_k_experts", "num_experts_per_tok", "experts_per_token"];
+const EXPERTS_PER_TOKEN: &[&str] =
+    &["top_k_experts", "num_experts_per_tok", "experts_per_token", "num_experts_per_token"];
 
 impl DecoderConfig {
     pub fn from_layout(layout: &ModelLayout) -> Result<Self> {

@@ -9,9 +9,9 @@ mod validation;
 
 pub use attention::{
     AttentionOutputSpec, AttentionSpec, AttentionWindow, KeyValueRelation, LatentAttentionSpec,
-    LinearAttentionSpec, MixerSpec, PositionEncodingSpec, QkNormalization, QueryTemperature,
-    RopeScalingSpec, RotaryAlgorithm, RotaryLayoutSpec, RotaryPairingSpec, RotarySpec,
-    StateSpaceSpec, StateSpaceStateDTypeSpec,
+    LinearAttentionKindSpec, LinearAttentionSpec, MixerSpec, PositionEncodingSpec, QkNormalization,
+    QueryTemperature, RopeScalingSpec, RotaryAlgorithm, RotaryLayoutSpec, RotaryPairingSpec,
+    RotarySpec, StateSpaceSpec, StateSpaceStateDTypeSpec,
 };
 pub use feed_forward::{
     ActivationSpec, ExpertGroupLimit, FeedForwardSpec, RoutedExpertsSpec, RouterNormalization,

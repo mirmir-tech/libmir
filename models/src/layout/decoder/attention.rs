@@ -15,6 +15,9 @@ pub enum AttentionLayerType {
 }
 
 pub(super) fn layer_types(value: &Value, layer_count: usize) -> Result<Vec<AttentionLayerType>> {
+    if let Some(kimi) = value.get(super::features::KIMI_LINEAR_ATTENTION) {
+        return kimi_layer_types(kimi, layer_count);
+    }
     let Some(raw) = value.get("layer_types") else {
         return pattern_layer_types(value, layer_count);
     };
@@ -28,6 +31,43 @@ pub(super) fn layer_types(value: &Value, layer_count: usize) -> Result<Vec<Atten
         )));
     }
     items.iter().map(layer_type).collect()
+}
+
+/// Kimi Linear's 1-based `kda_layers` and `full_attn_layers`, which
+/// together name every layer once.
+fn kimi_layer_types(config: &Value, layer_count: usize) -> Result<Vec<AttentionLayerType>> {
+    let layers = |key: &str| -> Result<Vec<usize>> {
+        let Some(items) = config.get(key).and_then(Value::as_array) else {
+            return Err(invalid(format!("linear_attn_config.{key} must be an array")));
+        };
+        items
+            .iter()
+            .map(|item| {
+                item.as_u64()
+                    .and_then(|layer| usize::try_from(layer).ok())
+                    .filter(|layer| (1..=layer_count).contains(layer))
+                    .map(|layer| layer - 1)
+                    .ok_or_else(|| invalid(format!("linear_attn_config.{key} names no layer")))
+            })
+            .collect()
+    };
+    let mut types = vec![None; layer_count];
+    for (key, kind) in
+        [("kda_layers", AttentionLayerType::Linear), ("full_attn_layers", AttentionLayerType::Full)]
+    {
+        for layer in layers(key)? {
+            if types[layer].replace(kind).is_some() {
+                return Err(invalid(format!("linear_attn_config names layer {} twice", layer + 1)));
+            }
+        }
+    }
+    types
+        .into_iter()
+        .enumerate()
+        .map(|(layer, kind)| {
+            kind.ok_or_else(|| invalid(format!("linear_attn_config omits layer {}", layer + 1)))
+        })
+        .collect()
 }
 
 /// Gemma 3's `sliding_window_pattern = n`: every `n`-th layer attends

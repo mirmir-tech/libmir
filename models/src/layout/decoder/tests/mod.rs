@@ -5,6 +5,7 @@ use crate::{error::Result, semantic::RotaryAlgorithm};
 
 mod glm;
 mod gpt_oss;
+mod kimi;
 mod latent;
 mod llama4;
 mod mistral;
@@ -221,6 +222,7 @@ fn reads_hybrid_linear_moe_features() -> Result<()> {
             key_head_dim: 4,
             value_head_dim: 4,
             layout: LinearAttentionLayout::Checkpoint,
+            kind: LinearAttentionKind::GatedDelta,
         })
     );
     Ok(())
