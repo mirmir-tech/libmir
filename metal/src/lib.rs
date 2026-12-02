@@ -15,3 +15,10 @@ pub use native::{
     MetalPrefillCohort, MetalPrefillSchedule,
 };
 pub use progress::{MetalProgressEvent, MetalProgressStage, MetalProgressUnit};
+
+/// Whether K/V arenas on this device map the blocks written into reserved
+/// address space (placement sparse buffers) instead of growing by copying.
+#[must_use]
+pub fn kv_arenas_mapped() -> bool {
+    mirtal::memory::SparseBuffer::supported()
+}

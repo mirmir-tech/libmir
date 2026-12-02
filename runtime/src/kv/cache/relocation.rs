@@ -7,7 +7,7 @@
 //! other blocks and the backend copies their K/V there before the table
 //! takes them.
 
-use super::{BlockHash, BlockId, KvCache, KvResidency};
+use super::{BlockHash, BlockId, KvCache};
 use crate::error::Result;
 
 /// A cached block moved from `from` to `to`: the backend copies the K/V of
@@ -29,7 +29,7 @@ impl KvCache {
         count: usize,
     ) -> Result<Vec<BlockMove>> {
         let Some(start) = after
-            .filter(|_| self.residency == KvResidency::OnDemand)
+            .filter(|_| self.residency.on_demand())
             .and_then(|last| last.0.checked_add(1))
         else {
             return Ok(Vec::new());

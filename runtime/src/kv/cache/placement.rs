@@ -12,7 +12,8 @@ pub(super) const RUN_CHECK_EVICTIONS: usize = 64;
 /// The share of a new run left free after the run before it.
 const CONTINUATION_ROOM_DIVISOR: u32 = 8;
 
-/// The fewest tokens a new run holds for room to be left before it.
+/// The fewest tokens a new run holds for room to be left before it, in
+/// grown arenas.
 const CONTINUATION_ROOM_MIN_TOKENS: usize = 24_576;
 
 impl KvCache {
@@ -81,7 +82,7 @@ impl KvCache {
     /// below the resident blocks, else the resident end. `None` takes the
     /// lowest free blocks.
     pub(super) fn placement(&self, count: usize, after: Option<BlockId>) -> Option<u32> {
-        if self.residency != KvResidency::OnDemand || count == 0 {
+        if !self.residency.on_demand() || count == 0 {
             return None;
         }
         let count = u32::try_from(count).ok()?;
@@ -99,13 +100,16 @@ impl KvCache {
         if let Some(start) = self.run_below_resident(count) {
             return Some(start);
         }
-        // A long new run leaves room after the one before it, so that table
-        // can continue in one run: a resumed context grows past its cached
-        // blocks, and decoding grows every table. Reading a long context's
-        // scattered pages costs more than the room, which grows the arenas.
-        let long = usize::try_from(count).map_or(true, |count| {
-            count.saturating_mul(self.config.block_size) >= CONTINUATION_ROOM_MIN_TOKENS
-        });
+        // A new run leaves room after the one before it, so that table can
+        // continue in one run: a resumed context grows past its cached
+        // blocks, and decoding grows every table. Mapped storage leaves room
+        // after every run, as free blocks take no memory; grown arenas only
+        // after long ones, where reading scattered pages costs more than the
+        // room they grow by.
+        let long = self.residency == KvResidency::Mapped
+            || usize::try_from(count).map_or(true, |count| {
+                count.saturating_mul(self.config.block_size) >= CONTINUATION_ROOM_MIN_TOKENS
+            });
         let gap = if self.resident == 0 || !long {
             0
         } else {
@@ -123,10 +127,7 @@ impl KvCache {
     /// prefix's blocks were taken in a run, so the oldest free runs; the free
     /// runs are looked for every so many evictions, not after each.
     fn evict_for_run(&mut self, count: usize, after: Option<BlockId>) -> Result<()> {
-        if self.residency != KvResidency::OnDemand
-            || count < 2
-            || self.placement(count, after).is_some()
-        {
+        if !self.residency.on_demand() || count < 2 || self.placement(count, after).is_some() {
             return Ok(());
         }
         let mut evicted = 0;
