@@ -12,10 +12,12 @@ use crate::{
         linear::{CheckpointProjection, CheckpointProjectionWeight},
         scratch_pool::SharedScratch,
     },
-    kernels::{
-        GatedDeltaTransformSpec, GatedDeltaTransforms, KimiDeltaKernels, KimiDeltaRecurrenceInputs,
-    },
+    kernels::{GatedDeltaTransformSpec, GatedDeltaTransforms, KimiDeltaChunked, KimiDeltaKernels},
 };
+
+/// Tokens from which a row runs the chunked prefill instead of the serial
+/// recurrence.
+pub(super) const CHUNKED_MIN_TOKENS: usize = 64;
 
 /// The query, key and value projections of one execution.
 #[derive(Debug)]
@@ -38,6 +40,8 @@ pub struct CudaKimiDeltaExecution {
     pub(super) gate_up: CheckpointProjection,
     pub(super) output: CheckpointProjection,
     pub(super) kernels: KimiDeltaKernels,
+    /// The chunked prefill, for executions of at least [`CHUNKED_MIN_TOKENS`].
+    pub(super) chunked: Option<KimiDeltaChunked>,
     /// Splits and normalizes convolved rows where the convolution does not.
     pub(super) transforms: GatedDeltaTransforms,
     pub(super) weights: KimiDeltaLayerWeights,
@@ -79,7 +83,14 @@ impl CudaKimiDeltaExecution {
             },
         };
         let stacked = matches!(projections, Projections::Stacked(_));
-        let key = KimiDeltaScratchKey::new(config, tokens, stacked)?;
+        let chunked = (tokens >= CHUNKED_MIN_TOKENS
+            && KimiDeltaChunked::supports(
+                backend.inner.device.compute_capability,
+                config.kernels(),
+            ))
+        .then(|| KimiDeltaChunked::compile(&backend.inner.compiler, config.kernels()))
+        .transpose()?;
+        let key = KimiDeltaScratchKey::new(config, tokens, stacked, chunked.is_some())?;
         Ok(Self {
             backend: backend.clone(),
             config,
@@ -99,6 +110,7 @@ impl CudaKimiDeltaExecution {
                 &weights.output,
             )?,
             kernels: KimiDeltaKernels::compile(&backend.inner.compiler, config.kernels())?,
+            chunked,
             transforms: GatedDeltaTransforms::compile(
                 &backend.inner.compiler,
                 GatedDeltaTransformSpec {
@@ -147,18 +159,7 @@ impl CudaKimiDeltaExecution {
         if self.config.head_dim != 128 {
             self.split_normalize(scratch)?;
         }
-        state.execute_channel_decay(
-            self.tokens,
-            &self.kernels,
-            KimiDeltaRecurrenceInputs {
-                query: &scratch.query,
-                key: &scratch.key,
-                value: &scratch.value,
-                decay: &scratch.decay,
-                update: &scratch.update,
-            },
-            &mut scratch.recurrent,
-        )?;
+        self.recur(scratch, state, 0, self.tokens)?;
         self.finish(scratch, output)
     }
 

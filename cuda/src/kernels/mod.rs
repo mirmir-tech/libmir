@@ -104,7 +104,8 @@ pub use ggml::{
 };
 pub use gptq::{GptqLaunch, GptqLinear, GptqSpec};
 pub use kimi_delta::{
-    KimiDeltaGateInputs, KimiDeltaKernels, KimiDeltaRecurrenceInputs, KimiDeltaSpec,
+    KimiDeltaChunked, KimiDeltaChunkedInputs, KimiDeltaChunkedScratch, KimiDeltaGateInputs,
+    KimiDeltaKernels, KimiDeltaRecurrenceInputs, KimiDeltaSpec,
 };
 pub use latent_moe::{ReluSquaredBf16, SigmoidRouter, SigmoidRouterOutputs, SigmoidRouterSpec};
 pub use linear_fp8::{BlockFp8LinearKernels, BlockFp8LinearSpec};

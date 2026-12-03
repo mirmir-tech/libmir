@@ -1,5 +1,6 @@
 //! Kimi Delta Attention kernels against FP32 host references.
 
+mod chunked;
 mod gates;
 mod recurrence;
 

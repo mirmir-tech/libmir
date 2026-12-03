@@ -1,7 +1,10 @@
 use mircuda::{DeviceBuffer, bf16};
 
 use super::KimiDeltaLayerConfig;
-use crate::{CudaBackend, Error, Result};
+use crate::{
+    CudaBackend, Error, Result,
+    kernels::{KimiDeltaChunkedScratch, KimiDeltaSpec},
+};
 
 /// Shape of one Kimi Delta Attention scratch set; layers with equal shapes
 /// share it.
@@ -14,16 +17,24 @@ pub(in crate::backend) struct KimiDeltaScratchKey {
     /// Whether the projections write `[q | k | v]` rows directly; separate
     /// projections need their own outputs.
     stacked: bool,
+    /// The geometry of the chunked prefill's intermediates, where it runs.
+    chunked: Option<KimiDeltaSpec>,
 }
 
 impl KimiDeltaScratchKey {
-    pub(super) fn new(config: KimiDeltaLayerConfig, tokens: usize, stacked: bool) -> Result<Self> {
+    pub(super) fn new(
+        config: KimiDeltaLayerConfig,
+        tokens: usize,
+        stacked: bool,
+        chunked: bool,
+    ) -> Result<Self> {
         Ok(Self {
             tokens,
             width: config.width()?,
             heads: config.heads,
             rank: config.gate_rank,
             stacked,
+            chunked: chunked.then(|| config.kernels()),
         })
     }
 }
@@ -49,6 +60,7 @@ pub(in crate::backend) struct KimiDeltaScratch {
     pub(super) update: DeviceBuffer<f32>,
     pub(super) recurrent: DeviceBuffer<bf16>,
     pub(super) gated: DeviceBuffer<bf16>,
+    pub(super) chunked: Option<KimiDeltaChunkedScratch>,
 }
 
 impl KimiDeltaScratch {
@@ -86,6 +98,18 @@ impl KimiDeltaScratch {
             update: f32(key.heads)?,
             recurrent: zeroed(width)?,
             gated: bf16(width)?,
+            chunked: key
+                .chunked
+                .map(|spec| {
+                    KimiDeltaChunkedScratch::new(
+                        &backend.inner.context,
+                        pool,
+                        stream,
+                        spec,
+                        key.tokens,
+                    )
+                })
+                .transpose()?,
         })
     }
 }

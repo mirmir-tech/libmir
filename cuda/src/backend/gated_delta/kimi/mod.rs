@@ -13,6 +13,7 @@ mod batch;
 mod execution;
 mod project;
 mod ragged;
+mod recur;
 mod scratch;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

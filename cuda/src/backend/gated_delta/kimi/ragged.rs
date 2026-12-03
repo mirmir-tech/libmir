@@ -4,7 +4,6 @@ use super::execution::CudaKimiDeltaExecution;
 use crate::{
     Error, Result,
     backend::gated_delta::{CudaGatedDeltaState, RowSegment, row_segments},
-    kernels::KimiDeltaRecurrenceInputs,
 };
 
 impl CudaKimiDeltaExecution {
@@ -45,22 +44,9 @@ impl CudaKimiDeltaExecution {
         if self.config.head_dim != 128 {
             self.split_normalize(scratch)?;
         }
-        let (width, heads) = (self.config.width()?, self.config.heads);
         for RowSegment { row, offset, count, checkpoint } in segments {
             let state = &mut *states[row];
-            let rows = |width: usize| offset * width..(offset + count) * width;
-            state.execute_channel_decay(
-                count,
-                &self.kernels,
-                KimiDeltaRecurrenceInputs {
-                    query: &scratch.query.slice(rows(width))?,
-                    key: &scratch.key.slice(rows(width))?,
-                    value: &scratch.value.slice(rows(width))?,
-                    decay: &scratch.decay.slice(rows(width))?,
-                    update: &scratch.update.slice(rows(heads))?,
-                },
-                &mut scratch.recurrent.slice(rows(width))?,
-            )?;
+            self.recur(scratch, state, offset, count)?;
             if checkpoint {
                 state.stage_state()?;
             }

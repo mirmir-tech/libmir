@@ -2,6 +2,7 @@
 //! prefill, prefill then decode, ragged prefill rows and packed decode rows.
 
 mod checkpoint;
+mod chunked;
 mod load;
 mod reference;
 mod rows;
@@ -65,17 +66,21 @@ impl Fixture {
     /// Two heads of `head_dim`; `stacked` projects queries, keys and values
     /// in one GEMM, otherwise separately.
     fn new(head_dim: usize, stacked: bool) -> Result<Self> {
+        Self::with_heads(2, head_dim, stacked)
+    }
+
+    fn with_heads(heads: usize, head_dim: usize, stacked: bool) -> Result<Self> {
         let backend = CudaBackend::new(CudaConfig::default())?;
         let config = KimiDeltaLayerConfig {
             hidden_size: 64,
-            heads: 2,
+            heads,
             head_dim,
             convolution_kernel_size: 4,
             gate_rank: 16,
             // Unlike the queries' and keys' 1e-6, so a swap shows.
             rms_norm_epsilon: 1.0e-2,
         };
-        let (hidden, width, rank) = (64, 2 * head_dim, 16);
+        let (hidden, width, rank) = (64, heads * head_dim, 16);
         let host = reference::Weights {
             query: values(width * hidden, 1, 0.25),
             key: values(width * hidden, 2, 0.25),
@@ -83,12 +88,12 @@ impl Fixture {
             output: values(hidden * width, 4, 0.2),
             decay_down: values(rank * hidden, 5, 0.25),
             decay_up: values(width * rank, 6, 0.5),
-            beta: values(2 * hidden, 7, 0.25),
+            beta: values(heads * hidden, 7, 0.25),
             gate_down: values(rank * hidden, 8, 0.25),
             gate_up: values(width * rank, 9, 0.5),
             convolution: values(3 * width * 4, 10, 0.6),
             norm: values(head_dim, 11, 0.5).iter().map(|v| 1.0 + v).collect(),
-            a_log: values(2, 12, 1.0),
+            a_log: values(heads, 12, 1.0),
             dt_bias: values(width, 13, 1.0),
         };
         let dense = |name: &str, rows: usize, columns: usize, values: &[f32]| -> Result<_> {
@@ -113,7 +118,7 @@ impl Fixture {
             output: dense("o", hidden, width, &host.output)?,
             decay_down: dense("f_a", rank, hidden, &host.decay_down)?,
             decay_up: dense("f_b", width, rank, &host.decay_up)?,
-            beta: dense("b", 2, hidden, &host.beta)?,
+            beta: dense("b", heads, hidden, &host.beta)?,
             gate_down: dense("g_a", rank, hidden, &host.gate_down)?,
             gate_up: dense("g_b", width, rank, &host.gate_up)?,
             convolution: copy_bf16(&backend, &host.convolution)?,
