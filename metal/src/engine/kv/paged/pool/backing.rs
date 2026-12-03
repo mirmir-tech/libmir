@@ -38,7 +38,7 @@ impl Arena {
                 self.grow(required, maximum, stream)
             },
             Backing::Sparse(sparse) => {
-                sparse.commit(&mut self.pages, blocks, stream)?;
+                let _mapped = sparse.commit(&mut self.pages, blocks, stream)?;
                 Ok(false)
             },
         }

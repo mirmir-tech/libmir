@@ -59,7 +59,7 @@ fn moved_blocks_keep_a_long_prompts_continuation() -> Result<()> {
     logits(&mut model, &long, &[0, 1, 2, 3], 0)?;
     let moves = [(1, 4), (2, 5), (3, 6)]
         .map(|(from, to)| BlockMove { from: BlockId(from), to: BlockId(to) });
-    model.move_blocks(&moves)?;
+    model.move_blocks(&moves, &[])?;
     logits(&mut model, &short, &[0, 1, 2], 16)?;
     let (resumed, prefix) = logits(&mut model, &long, &[0, 4, 5, 6], 48)?;
     assert_eq!(prefix, 48);

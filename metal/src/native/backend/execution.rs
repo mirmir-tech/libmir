@@ -99,7 +99,7 @@ fn execute_prefill(
 ) -> Result<PrefillOutput> {
     let executing = Instant::now();
     let mut timing = PrefillTiming::new(started);
-    loaded.move_blocks(&request.block_moves)?;
+    loaded.move_blocks(&request.block_moves, &request.freed_blocks)?;
     let native = loaded.prefill_with_budget(
         request.session_id,
         &request.prompt_tokens,

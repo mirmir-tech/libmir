@@ -52,6 +52,7 @@ pub(super) fn warm_concurrency(
                 cache_checkpoints: Vec::new(),
                 block_table: table.clone(),
                 block_moves: Vec::new(),
+                freed_blocks: Vec::new(),
                 cached_tokens: 0,
                 generation_tokens: None,
                 sampling_logits: SamplingLogits::None,

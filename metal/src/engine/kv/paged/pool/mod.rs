@@ -9,6 +9,7 @@ use std::{
 use crate::engine::{Array, Error, KvPageFormat, Result, Stream};
 
 mod backing;
+mod freed;
 mod growth;
 mod key;
 mod moves;

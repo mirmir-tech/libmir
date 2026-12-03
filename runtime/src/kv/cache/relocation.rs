@@ -77,6 +77,7 @@ impl KvCache {
             let _moved = self.prefix.relocate(BlockHash(hash), to);
             self.block_mut(from)?.reset();
             let _inserted = self.free.insert(from);
+            self.note_freed(from);
             moves.push(BlockMove { from, to });
         }
         Ok(moves)

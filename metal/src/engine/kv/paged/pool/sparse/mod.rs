@@ -9,6 +9,8 @@ use std::ops::Range;
 
 use mirtal::memory::SparseBuffer;
 
+mod release;
+
 use super::{ArenaKey, ArenaPages};
 use crate::engine::{Array, Error, Result, Stream};
 
@@ -23,6 +25,8 @@ pub(in crate::engine::kv::paged) struct SparsePages {
     capacity: usize,
     committed: Vec<bool>,
     committed_blocks: usize,
+    /// Mapped blocks the runtime has freed since, whose tiles can return.
+    freed: std::collections::BTreeSet<usize>,
 }
 
 impl SparsePages {
@@ -81,6 +85,7 @@ impl SparsePages {
                 capacity,
                 committed: vec![false; capacity],
                 committed_blocks: 0,
+                freed: std::collections::BTreeSet::new(),
             },
         ))
     }
@@ -91,16 +96,18 @@ impl SparsePages {
     }
 
     /// Maps memory for the `blocks` that have none, and replaces `pages` with
-    /// arrays the GPU reads only once the mappings are in place.
+    /// arrays the GPU reads only once the mappings are in place. Returns
+    /// whether it mapped any.
     pub(in crate::engine::kv::paged) fn commit(
         &mut self,
         pages: &mut ArenaPages,
         blocks: &[u32],
         stream: &Stream,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let mut fresh = Vec::new();
         for &block in blocks {
             let block = usize::try_from(block)?;
+            let _reused = self.freed.remove(&block);
             let slot = self.committed.get_mut(block).ok_or(Error::KvBlockOutOfRange {
                 layer: 0,
                 block: u32::try_from(block)?,
@@ -112,11 +119,11 @@ impl SparsePages {
             }
         }
         if fresh.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         self.committed_blocks += fresh.len();
         fresh.sort_unstable();
-        let runs = runs(&fresh);
+        let runs = runs(fresh.iter().copied());
         for (buffer, &bytes) in self.buffers.iter_mut().zip(&self.block_bytes) {
             let tile = buffer.tile_bytes();
             let mut tiles = Vec::with_capacity(runs.len() * self.kv_heads);
@@ -136,14 +143,14 @@ impl SparsePages {
             .map(|(buffer, array)| buffer.ready(array.native(), stream.native()))
             .collect::<mirtal::Result<Vec<_>>>()?;
         *pages = rebuild(pages, ready)?;
-        Ok(())
+        Ok(true)
     }
 }
 
 /// Consecutive blocks of sorted `blocks`.
-fn runs(blocks: &[usize]) -> Vec<Range<usize>> {
+fn runs(blocks: impl IntoIterator<Item = usize>) -> Vec<Range<usize>> {
     let mut runs: Vec<Range<usize>> = Vec::new();
-    for &block in blocks {
+    for block in blocks {
         match runs.last_mut() {
             Some(run) if run.end == block => run.end += 1,
             _ => runs.push(block..block + 1),
@@ -167,11 +174,4 @@ fn rebuild(pages: &ArenaPages, arrays: Vec<mirtal::Array>) -> Result<ArenaPages>
 }
 
 #[cfg(test)]
-mod tests {
-    use super::runs;
-
-    #[test]
-    fn coalesces_sorted_blocks_into_runs() {
-        assert_eq!(runs(&[2, 3, 4, 9, 11, 12]), vec![2..5, 9..10, 11..13]);
-    }
-}
+mod tests;

@@ -55,6 +55,7 @@ fn request_with_blocks(
         cache_checkpoints: Vec::new(),
         block_table,
         block_moves: Vec::new(),
+        freed_blocks: Vec::new(),
         cached_tokens: if use_runtime_blocks && hit {
             64
         } else {
