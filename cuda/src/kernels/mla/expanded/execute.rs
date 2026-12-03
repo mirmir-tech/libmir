@@ -3,7 +3,7 @@
 
 use mircuda::{DeviceBuffer, LaunchConfig, Stream, bf16};
 
-use super::{CONTEXT_ROWS, LatentExpansion, LatentExpansionBuffers};
+use super::{CONTEXT_ROWS, LatentExpansion, LatentExpansionBuffers, context::ExpandedExtent};
 use crate::{
     Error, Result,
     kernels::{
@@ -83,16 +83,11 @@ impl LatentAttention {
         let spec = self.spec;
         let rows = sequences.rows();
         let tokens = rows.iter().map(|row| row.tokens).sum::<usize>();
-        if rows.iter().any(|row| row.tokens == 0)
-            || tokens > spec.max_queries
-            || !expansion.admits(buffers, rows)
-        {
+        if rows.iter().any(|row| row.tokens == 0) || !expansion.admits(buffers, rows) {
             return Err(Error::InvalidPagedKv("invalid expanded latent attention launch"));
         }
-        let width = spec.nope_dim + spec.rope_dim;
-        require("latent query", product(tokens * spec.heads, width)?, inputs.query.len())?;
+        self.check_expanded(tokens, &inputs, output)?;
         let value_width = product(tokens, spec.heads * spec.value_dim)?;
-        require("expanded latent output", value_width, output.len())?;
         let LatentCacheView { pages, block_tables, table_stride } = cache;
         self.prepare_rows(stream, tokens, layer, pages, &inputs, workspace)?;
         if let LatentExpandedRows::One(row) = sequences {
@@ -125,7 +120,9 @@ impl LatentAttention {
         let longest = rows.iter().map(|row| row.context()).max().unwrap_or(0);
         let stride = longest.div_ceil(CONTEXT_ROWS);
         let paging = (&*pages, block_tables, table_stride);
-        self.expand_context(stream, expansion, layer, paging, (rows, metadata.contexts), buffers)?;
+        let extent = ExpandedExtent::of(rows.iter().map(|row| row.context()));
+        let contexts = (extent, rows.len(), metadata.contexts);
+        self.expand_context(stream, expansion, layer, paging, contexts, buffers)?;
         let head_dim = expansion.head_dim;
         self.expanded_queries(stream, head_dim, layer, &inputs, tokens, (workspace, buffers))?;
         let (keys, values) =
@@ -168,6 +165,28 @@ impl LatentAttention {
             )?;
         }
         Ok(())
+    }
+}
+
+impl LatentAttention {
+    /// Whether `tokens` queries and their output fit an expanded launch.
+    pub(super) fn check_expanded(
+        &self,
+        tokens: usize,
+        inputs: &LatentAttentionInputs<'_>,
+        output: &DeviceBuffer<bf16>,
+    ) -> Result<()> {
+        let spec = self.spec;
+        if tokens == 0 || tokens > spec.max_queries {
+            return Err(Error::InvalidPagedKv("invalid expanded latent attention launch"));
+        }
+        let width = spec.nope_dim + spec.rope_dim;
+        require("latent query", product(tokens * spec.heads, width)?, inputs.query.len())?;
+        require(
+            "expanded latent output",
+            product(tokens, spec.heads * spec.value_dim)?,
+            output.len(),
+        )
     }
 }
 

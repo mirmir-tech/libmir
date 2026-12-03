@@ -28,8 +28,10 @@ impl Expansion {
         runtime: &Runtime,
         spec: LatentAttentionSpec,
         layout: LatentUpLayout,
+        capacity: usize,
     ) -> Result<Self> {
-        let plans = LatentExpansion::new(&runtime.context, &runtime.stream, spec, layout, 512)?
+        let native = (&runtime.context, &runtime.compiler);
+        let plans = LatentExpansion::new(native, &runtime.stream, spec, layout, capacity)?
             .ok_or(crate::Error::InvalidPagedKv("test geometry has no expansion"))?;
         let buffers = plans.buffers(&runtime.pool, &runtime.stream, (spec.max_queries, 4))?;
         Ok(Self { plans, buffers })
@@ -64,6 +66,20 @@ impl Expansion {
         }
         let [query_starts, contexts, context_starts] =
             [runtime.copy(&host[0])?, runtime.copy(&host[1])?, runtime.copy(&host[2])?];
+        if let [row] = rows.as_slice()
+            && !self.plans.admits(&self.buffers, &rows)
+        {
+            return attention.execute_expanded_windows(
+                &runtime.stream,
+                &mut self.plans,
+                layer,
+                cache,
+                inputs,
+                *row,
+                (workspace, &mut self.buffers),
+                output,
+            );
+        }
         let sequences = match rows.as_slice() {
             [row] => LatentExpandedRows::One(*row),
             rows => LatentExpandedRows::Packed {
@@ -120,7 +136,7 @@ fn expanded_prefill_matches_expanded_attention() -> Result<()> {
             rope_scale: 0.9,
             temperature,
             layout,
-            expanded: true,
+            expansion: Some(512),
         })?;
     }
     Ok(())
@@ -160,7 +176,32 @@ fn packed_expanded_prefill_matches_expanded_attention() -> Result<()> {
             rope_scale: 0.9,
             temperature: None,
             layout,
-            expanded: true,
+            expansion: Some(512),
+        })?;
+    }
+    Ok(())
+}
+
+/// One sequence over a context longer than the expansion holds, in windows
+/// of 128 rows: the first chunk fits, later ones span two to three windows
+/// (the earlier ones unmasked), and the last token attends alone; the
+/// 192-wide `DeepSeek` keys and Kimi Linear's unrotated ones.
+#[test]
+fn windowed_prefill_matches_expanded_attention() -> Result<()> {
+    for (rotary, layout) in
+        [(Some(RotaryPairing::Interleaved), LatentUpLayout::Split), (None, LatentUpLayout::Fused)]
+    {
+        run(&Scenario {
+            spec: spec(16, rotary, 60, 1),
+            lengths: vec![320],
+            launches: [0, 60, 120, 180, 240, 300, 319, 320]
+                .windows(2)
+                .map(|bounds| vec![(0, bounds[0]..bounds[1])])
+                .collect(),
+            rope_scale: 0.9,
+            temperature: None,
+            layout,
+            expansion: Some(128),
         })?;
     }
     Ok(())

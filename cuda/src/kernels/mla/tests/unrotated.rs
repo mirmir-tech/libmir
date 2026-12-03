@@ -15,7 +15,7 @@ fn unrotated_rope_part_matches_expanded_attention() -> Result<()> {
             rope_scale: 1.0,
             temperature: None,
             layout: LatentUpLayout::Split,
-            expanded: false,
+            expansion: None,
         })?;
     }
     Ok(())
@@ -33,6 +33,6 @@ fn unrotated_rope_part_matches_in_expanded_prefill() -> Result<()> {
         rope_scale: 1.0,
         temperature: None,
         layout: LatentUpLayout::Fused,
-        expanded: true,
+        expansion: Some(512),
     })
 }

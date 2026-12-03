@@ -4,6 +4,7 @@ mod fixture;
 mod reference;
 mod timing;
 mod unrotated;
+mod windows;
 
 use std::ops::Range;
 
@@ -53,8 +54,9 @@ struct Scenario {
     rope_scale: f32,
     temperature: Option<QueryTemperature>,
     layout: LatentUpLayout,
-    /// Launches of one sequence each run expanded attention.
-    expanded: bool,
+    /// The context tokens expanded attention holds, where launches run it;
+    /// one sequence over a longer context runs in windows.
+    expansion: Option<usize>,
 }
 
 #[test]
@@ -70,7 +72,7 @@ fn prefill_then_decode_matches_expanded_attention() -> Result<()> {
             rope_scale: 1.0,
             temperature: None,
             layout: LatentUpLayout::Fused,
-            expanded: false,
+            expansion: None,
         })?;
     }
     Ok(())
@@ -91,7 +93,7 @@ fn chunked_batch_matches_expanded_attention() -> Result<()> {
                 offset: 0,
             }),
             layout: LatentUpLayout::Split,
-            expanded: false,
+            expansion: None,
         })?;
     }
     Ok(())
@@ -131,8 +133,8 @@ fn run(scenario: &Scenario) -> Result<()> {
         temperature: model.temperature,
     };
     let mut expansion = scenario
-        .expanded
-        .then(|| expanded::Expansion::new(&runtime, spec, scenario.layout))
+        .expansion
+        .map(|capacity| expanded::Expansion::new(&runtime, spec, scenario.layout, capacity))
         .transpose()?;
     for launch in &scenario.launches {
         let tokens = launch

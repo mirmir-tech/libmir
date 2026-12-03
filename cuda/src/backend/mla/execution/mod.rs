@@ -1,6 +1,8 @@
 mod packed;
 mod run;
 mod session;
+#[cfg(test)]
+mod tests;
 
 use mircuda::{DeviceBuffer, bf16};
 
@@ -179,7 +181,8 @@ fn expansion(
     }
     let spec = attention.spec();
     let capacity = EXPANSION_BYTES / LatentExpansion::buffer_bytes(spec, 1, (0, 0)).max(1);
-    LatentExpansion::new(&backend.inner.context, &backend.inner.stream, spec, layout, capacity)
+    let native = (&backend.inner.context, backend.inner.compiler.as_ref());
+    LatentExpansion::new(native, &backend.inner.stream, spec, layout, capacity)
 }
 
 fn bf16_buffer(tensor: &crate::CudaTensor) -> Result<&DeviceBuffer<bf16>> {
