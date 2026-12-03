@@ -75,7 +75,9 @@ pub(crate) use kv::{
 };
 pub use layer_norm::LayerNorm;
 pub use linear::QuantizedLinear;
-pub(crate) use memory::{MemoryStats, configure_recommended_wired_limit, memory_stats};
+pub(crate) use memory::{
+    MemoryStats, bound_allocator_cache, configure_recommended_wired_limit, memory_stats,
+};
 pub use metadata::Dtype;
 pub use model::ModelTensors;
 pub use moe::{RouterOutput, SortedExpertInputs};
