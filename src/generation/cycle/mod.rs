@@ -140,18 +140,19 @@ impl CycleRecovery {
         metrics: &mut GenerationMetricsRecorder,
         output: &DecodeOutput,
         normal_history: &[u32],
+        suppressed: &[u32],
         normal_sampler: &mut Sampler,
     ) -> Result<u32> {
         match self.state {
-            RecoveryState::Active(_) => self.choose_recovery(metrics, output),
+            RecoveryState::Active(_) => self.choose_recovery(metrics, output, suppressed),
             RecoveryState::Exiting(_) => self.choose_exit(metrics),
             RecoveryState::Disabled | RecoveryState::Watching { .. } => {
                 super::sampling::choose_timed(
                     metrics,
                     output.event.token_id,
-                    output.logits.as_ref(),
-                    output.candidates.as_ref(),
+                    (output.logits.as_ref(), output.candidates.as_ref()),
                     normal_history,
+                    suppressed,
                     normal_sampler,
                 )
             },
@@ -162,6 +163,7 @@ impl CycleRecovery {
         &mut self,
         metrics: &mut GenerationMetricsRecorder,
         output: &DecodeOutput,
+        suppressed: &[u32],
     ) -> Result<u32> {
         let state = std::mem::replace(&mut self.state, RecoveryState::Disabled);
         let RecoveryState::Active(mut recovery) = state else {
@@ -177,9 +179,9 @@ impl CycleRecovery {
         let token = super::sampling::choose_timed(
             metrics,
             None,
-            output.logits.as_ref(),
-            output.candidates.as_ref(),
+            (output.logits.as_ref(), output.candidates.as_ref()),
             &recovery.history,
+            suppressed,
             &mut recovery.sampler,
         )?;
         metrics.record_recovery_token();
