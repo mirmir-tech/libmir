@@ -51,9 +51,6 @@ impl LatentGeometry {
 
     /// Kernel geometry for `tokens` query tokens over `block_size` pages.
     pub(super) fn kernel_spec(&self, tokens: usize, block_size: usize) -> LatentAttentionSpec {
-        // Decode splits every query's tokens until about a hundred blocks run
-        // at once; prefill has enough query tokens without splitting.
-        let blocks = self.heads.div_ceil(8) * tokens;
         LatentAttentionSpec {
             heads: self.heads,
             latent_rank: self.latent_rank,
@@ -63,7 +60,7 @@ impl LatentGeometry {
             rotary_pairing: self.rotary_pairing,
             block_size,
             max_queries: tokens,
-            splits: (96 / blocks).clamp(1, 32),
+            splits: LatentAttentionSpec::splits(self.heads, tokens),
         }
     }
 }

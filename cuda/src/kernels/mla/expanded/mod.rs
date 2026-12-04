@@ -9,6 +9,7 @@
 
 mod context;
 mod execute;
+mod segments;
 mod windows;
 
 use std::collections::HashMap;
@@ -209,5 +210,6 @@ const fn operand(leading: usize, stride: usize, transposed: bool) -> CublasGemmO
 }
 
 pub use execute::{LatentExpandedMetadata, LatentExpandedRow, LatentExpandedRows};
+pub use segments::{LatentSegment, LatentSegmentPlans, LatentSegmentedLaunch, latent_segments};
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use windows::context_windows;

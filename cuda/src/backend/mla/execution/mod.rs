@@ -34,6 +34,8 @@ pub struct CudaLatentAttentionExecution {
     output: CheckpointProjection,
     attention: LatentAttention,
     absorption: LatentAbsorption,
+    /// Plans of a split launch's absorbed rows.
+    segment_plans: Option<crate::kernels::LatentSegmentPlans>,
     /// Expanded prefill attention, for prefill plans of enough rows.
     expansion: Option<LatentExpansion>,
     /// Buffers shared by every latent layer of this shape.
@@ -141,6 +143,10 @@ impl CudaLatentAttentionExecution {
                 &layer.weights.output,
             )?,
             latent_scratch,
+            segment_plans: expansion
+                .is_some()
+                .then(|| crate::kernels::LatentSegmentPlans::compile(&backend.inner.compiler, spec))
+                .transpose()?,
             expansion,
             absorption: LatentAbsorption::new(
                 &backend.inner.context,

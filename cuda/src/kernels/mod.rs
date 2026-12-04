@@ -118,7 +118,8 @@ pub use mla::{
     LatentAbsorption, LatentAttention, LatentAttentionInputs, LatentAttentionLayer,
     LatentAttentionSpec, LatentAttentionWorkspace, LatentCacheView, LatentExpandedMetadata,
     LatentExpandedRow, LatentExpandedRows, LatentExpansion, LatentExpansionBuffers, LatentRotary,
-    LatentUpLayout, LatentUpWeights,
+    LatentSegment, LatentSegmentPlans, LatentSegmentedLaunch, LatentUpLayout, LatentUpWeights,
+    latent_segments,
 };
 pub use mrope::{Mrope, MropeSpec};
 pub use mxfp4::{

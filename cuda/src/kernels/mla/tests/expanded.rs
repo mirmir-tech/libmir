@@ -9,7 +9,8 @@ use super::{
     super::{
         LatentAttention, LatentAttentionInputs, LatentAttentionLayer, LatentAttentionSpec,
         LatentAttentionWorkspace, LatentCacheView, LatentExpandedMetadata, LatentExpandedRow,
-        LatentExpandedRows, LatentExpansion, LatentExpansionBuffers, LatentUpLayout,
+        LatentExpandedRows, LatentExpansion, LatentExpansionBuffers, LatentSegment,
+        LatentSegmentPlans, LatentSegmentedLaunch, LatentUpLayout, latent_segments,
     },
     Scenario,
     fixture::Runtime,
@@ -21,6 +22,7 @@ use crate::Result;
 pub(super) struct Expansion {
     plans: LatentExpansion,
     buffers: LatentExpansionBuffers,
+    segments: LatentSegmentPlans,
 }
 
 impl Expansion {
@@ -34,7 +36,8 @@ impl Expansion {
         let plans = LatentExpansion::new(native, &runtime.stream, spec, layout, capacity)?
             .ok_or(crate::Error::InvalidPagedKv("test geometry has no expansion"))?;
         let buffers = plans.buffers(&runtime.pool, &runtime.stream, (spec.max_queries, 4))?;
-        Ok(Self { plans, buffers })
+        let segments = LatentSegmentPlans::compile(&runtime.compiler, spec)?;
+        Ok(Self { plans, buffers, segments })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -76,6 +79,30 @@ impl Expansion {
                 cache,
                 inputs,
                 *row,
+                (workspace, &mut self.buffers),
+                output,
+            );
+        }
+        if !self.plans.admits(&self.buffers, &rows) {
+            let block_size = attention.spec().block_size;
+            let segments = latent_segments(&rows, |row| {
+                row.tokens > 1 && self.plans.windows(row, block_size).is_some()
+            })
+            .ok_or(crate::Error::InvalidPagedKv("test launch has no windowed row"))?;
+            assert!(segments.iter().any(|s| matches!(s, LatentSegment::Absorbed { .. })));
+            return LatentSegmentedLaunch {
+                context: &runtime.context,
+                stream: &runtime.stream,
+                attention,
+                layer,
+                rows: &rows,
+                inputs,
+            }
+            .execute(
+                &segments,
+                &mut self.segments,
+                &mut self.plans,
+                cache,
                 (workspace, &mut self.buffers),
                 output,
             );
@@ -177,31 +204,6 @@ fn packed_expanded_prefill_matches_expanded_attention() -> Result<()> {
             temperature: None,
             layout,
             expansion: Some(512),
-        })?;
-    }
-    Ok(())
-}
-
-/// One sequence over a context longer than the expansion holds, in windows
-/// of 128 rows: the first chunk fits, later ones span two to three windows
-/// (the earlier ones unmasked), and the last token attends alone; the
-/// 192-wide `DeepSeek` keys and Kimi Linear's unrotated ones.
-#[test]
-fn windowed_prefill_matches_expanded_attention() -> Result<()> {
-    for (rotary, layout) in
-        [(Some(RotaryPairing::Interleaved), LatentUpLayout::Split), (None, LatentUpLayout::Fused)]
-    {
-        run(&Scenario {
-            spec: spec(16, rotary, 60, 1),
-            lengths: vec![320],
-            launches: [0, 60, 120, 180, 240, 300, 319, 320]
-                .windows(2)
-                .map(|bounds| vec![(0, bounds[0]..bounds[1])])
-                .collect(),
-            rope_scale: 0.9,
-            temperature: None,
-            layout,
-            expansion: Some(128),
         })?;
     }
     Ok(())

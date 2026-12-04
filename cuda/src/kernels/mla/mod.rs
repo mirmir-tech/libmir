@@ -19,7 +19,8 @@ pub use absorb::{LatentAbsorption, LatentUpLayout, LatentUpWeights};
 pub use execute::{LatentAttentionInputs, LatentAttentionLayer, LatentCacheView, LatentRotary};
 pub use expanded::{
     LatentExpandedMetadata, LatentExpandedRow, LatentExpandedRows, LatentExpansion,
-    LatentExpansionBuffers,
+    LatentExpansionBuffers, LatentSegment, LatentSegmentPlans, LatentSegmentedLaunch,
+    latent_segments,
 };
 use kernels::{
     ExpandedKernels, HEADS_PER_BLOCK, LatentMergeKernel, LatentMmaKernel, LatentMmaPairKernel,
@@ -85,6 +86,13 @@ impl LatentAttentionSpec {
         } else {
             Err(Error::InvalidPagedKv("invalid latent attention geometry"))
         }
+    }
+
+    /// Splits of `tokens` queries: until about a hundred blocks run at once;
+    /// prefill has enough query tokens without splitting.
+    #[must_use]
+    pub(crate) fn splits(heads: usize, tokens: usize) -> usize {
+        (96 / (heads.div_ceil(8) * tokens).max(1)).clamp(1, 32)
     }
 
     /// Whether the tensor-core kernels serve this geometry: whole groups of
@@ -162,6 +170,13 @@ impl LatentAttention {
     #[must_use]
     pub const fn spec(&self) -> LatentAttentionSpec {
         self.spec
+    }
+
+    /// These split kernels over `splits` partitions of every query's tokens.
+    pub(super) fn with_splits(&self, splits: usize) -> Self {
+        let mut attention = self.clone();
+        attention.spec.splits = splits;
+        attention
     }
 
     /// Allocates the per-launch buffers for `max_queries` query tokens.

@@ -9,7 +9,10 @@ use super::{
 };
 use crate::{
     Error, PagedKvCache, Result,
-    kernels::{LatentAttentionInputs, LatentAttentionLayer, LatentCacheView, LatentRotary},
+    kernels::{
+        LatentAttentionInputs, LatentAttentionLayer, LatentCacheView, LatentRotary, LatentSegment,
+        LatentSegmentedLaunch, latent_segments,
+    },
 };
 
 impl CudaLatentAttentionExecution {
@@ -83,8 +86,9 @@ impl CudaLatentAttentionExecution {
             query_sequences: placement.sequences,
         };
         // Sequences whose queries repay expanding their contexts attend
-        // expanded: at once where the contexts fit the expansion, one long
-        // sequence window by window; the rest stays absorbed.
+        // expanded: at once where the contexts fit the expansion, long
+        // sequences window by window; the rest stays absorbed.
+        let segments = placement.expanded.and_then(|rows| self.segments(rows.rows()));
         match (placement.expanded, &mut self.expansion, expansion_buffers) {
             (Some(rows), Some(expansion), Some(buffers))
                 if repays(rows.rows()) && expansion.admits(buffers, rows.rows()) =>
@@ -95,14 +99,18 @@ impl CudaLatentAttentionExecution {
                 )?;
             },
             (Some(rows), Some(expansion), Some(buffers))
-                if let [row] = *rows.rows()
-                    && repays(&[row])
-                    && expansion.windows(row, self.attention.spec().block_size).is_some() =>
+                if let (Some(segments), Some(plans)) = (segments, &mut self.segment_plans) =>
             {
+                let launch = LatentSegmentedLaunch {
+                    context: &self.backend.inner.context,
+                    stream: &stream,
+                    attention: &self.attention,
+                    layer: &layer,
+                    rows: rows.rows(),
+                    inputs,
+                };
                 let scratch = (workspace, buffers);
-                self.attention.execute_expanded_windows(
-                    &stream, expansion, &layer, cache, inputs, row, scratch, attended,
-                )?;
+                launch.execute(&segments, plans, expansion, cache, scratch, attended)?;
             },
             _ => self.attention.execute(
                 &stream,
@@ -139,6 +147,22 @@ pub(super) fn repays(rows: &[crate::kernels::LatentExpandedRow]) -> bool {
             });
     weighted >= contexts.saturating_mul(EXPANDED_MIN_QUERIES)
         || queries.saturating_mul(EXPANDED_QUERY_RATIO) >= contexts
+}
+
+impl CudaLatentAttentionExecution {
+    /// How `rows` split, when some attend in windows.
+    fn segments(&self, rows: &[crate::kernels::LatentExpandedRow]) -> Option<Vec<LatentSegment>> {
+        let expansion = self.expansion.as_ref()?;
+        let block_size = self.attention.spec().block_size;
+        latent_segments(rows, |row| {
+            windows_repay(row) && expansion.windows(row, block_size).is_some()
+        })
+    }
+}
+
+/// Whether a row attends in windows of its own beside other rows.
+pub(super) const fn windows_repay(row: crate::kernels::LatentExpandedRow) -> bool {
+    row.tokens >= EXPANDED_MIN_QUERIES
 }
 
 /// Queries from which expanding repays at any depth. Expanded prefill
