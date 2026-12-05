@@ -139,3 +139,28 @@ fn absorbed_prefill_and_decode_match_expanded_attention() -> Result<()> {
     }
     Ok(())
 }
+
+/// Query blocks attend as one call does: causally over a longer history,
+/// whose last keys the block's queries are, and without a mask.
+#[test]
+fn query_blocks_attend_as_one_call() -> Result<()> {
+    let stream = Stream::new_gpu()?;
+    let layer = layer(&stream)?;
+    let (sequence, tokens) = (160, 224);
+    let queries = array(&[1, HEADS, sequence, 6], 11)?;
+    let keys = array(&[1, HEADS, tokens, 6], 12)?;
+    let values = array(&[1, HEADS, tokens, VALUE], 13)?;
+    for mask in [mirtal::AttentionMask::Causal, mirtal::AttentionMask::None] {
+        let whole = layer.attend(&queries, &keys, &values, mask, &stream)?.to_vec_f32(&stream)?;
+        // Room for 64 queries' scores: three blocks of 64, 64 and 32.
+        let budget = 64 * usize::try_from(HEADS * tokens)? * size_of::<f32>();
+        let blocks = layer
+            .attend_blocks(&queries, &keys, &values, mask, budget, &stream)?
+            .to_vec_f32(&stream)?;
+        assert_eq!(whole.len(), blocks.len());
+        for (left, right) in whole.iter().zip(&blocks) {
+            assert!((left - right).abs() < 1e-4, "{left} vs {right}");
+        }
+    }
+    Ok(())
+}
