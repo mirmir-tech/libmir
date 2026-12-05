@@ -8,6 +8,7 @@
 //! The cache stores each `kv_lora_rank + rope_dim` row as the key and value
 //! halves of one head ([`LatentRow`]).
 
+mod expanded;
 mod rotary;
 mod row;
 #[cfg(test)]
@@ -115,7 +116,25 @@ impl LatentAttention {
             PagedContextMode::View,
         )?;
         let history = LatentRow::join(&context.keys, &context.values, stream)?;
-        let (history_latent, _) = self.row.split(&history, stream)?;
+        let (history_latent, history_rotary) = self.row.split(&history, stream)?;
+        let mask = match context.mask.as_ref() {
+            Some(mask) => mirtal::AttentionMask::Array(mask.native()),
+            None if causal && sequence > 1 => mirtal::AttentionMask::Causal,
+            None => mirtal::AttentionMask::None,
+        };
+        if sequence > 1 {
+            let attended = self.expanded(
+                [&content_query, &rotary_query],
+                [&history_latent, &history_rotary],
+                mask,
+                position,
+                stream,
+            )?;
+            let output = attended
+                .transpose(&[0, 2, 1, 3], stream)?
+                .reshape(&[rows, sequence, self.heads * self.value], stream)?;
+            return self.output.forward(&output, stream);
+        }
         let absorbed = self.up.absorb_query(&content_query, stream)?;
         let queries = Array::concatenate(
             &[&absorbed, &rotary_query.astype_like(&absorbed, stream)?],
@@ -123,11 +142,6 @@ impl LatentAttention {
             stream,
         )?;
         let queries = self.rotary.temper(&queries, position, sequence, stream)?;
-        let mask = match context.mask.as_ref() {
-            Some(mask) => mirtal::AttentionMask::Array(mask.native()),
-            None if causal && sequence > 1 => mirtal::AttentionMask::Causal,
-            None => mirtal::AttentionMask::None,
-        };
         // Scores against `[latent ‖ k_pe]`, values the latents themselves.
         let attended = Array::from_native(stream.native().graph().scaled_dot_product_attention(
             queries.native(),

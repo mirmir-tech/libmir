@@ -42,12 +42,15 @@ fn linear(output: i32, input: i32, seed: u32, stream: &Stream) -> Result<BoundLi
 
 fn layer(stream: &Stream) -> Result<LatentAttention> {
     let wavelengths = Array::from_f32(&[1.0, 100.0], &[2])?;
+    let key = array(&[HEADS, NOPE, RANK], 3)?;
+    let key_rows = key.transpose(&[0, 2, 1], stream)?;
     Ok(LatentAttention {
         query: LatentQuery::Direct(linear(HEADS * (NOPE + ROPE), HIDDEN, 1, stream)?),
         key_value_down: linear(RANK + ROPE, HIDDEN, 2, stream)?,
         key_value_norm: NormWeight::from_weight(Array::from_f32(&[1.0; 8], &[RANK])?),
         up: LatentUp {
-            key: array(&[HEADS, NOPE, RANK], 3)?,
+            key,
+            key_rows,
             value: array(&[HEADS, RANK, VALUE], 4)?,
         },
         output: linear(HIDDEN, HEADS * VALUE, 5, stream)?,
