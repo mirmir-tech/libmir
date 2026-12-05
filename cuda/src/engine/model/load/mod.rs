@@ -79,6 +79,9 @@ impl CudaEngine {
             inline,
         )?;
         self.backend.synchronize()?;
+        crate::tensor::release_files_cache(
+            inspected.catalog.tensors.iter().map(|tensor| tensor.file.as_path()),
+        );
         let loaded = LoadedModel {
             manifest: manifest.clone(),
             layout: inspected.layout.clone(),
