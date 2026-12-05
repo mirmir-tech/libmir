@@ -202,7 +202,7 @@ impl LatentExpansion {
 /// `DeepSeek` keys pad to 256); wider geometries keep absorbed attention.
 fn head_dim(spec: LatentAttentionSpec) -> Option<usize> {
     let width = (spec.nope_dim + spec.rope_dim).max(spec.value_dim);
-    [64, 128, 256].into_iter().find(|&dim| dim >= width)
+    [64, 128, 192, 256].into_iter().find(|&dim| dim >= width)
 }
 
 const fn operand(leading: usize, stride: usize, transposed: bool) -> CublasGemmOperand {
