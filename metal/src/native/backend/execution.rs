@@ -70,7 +70,7 @@ impl MetalBackend {
         let model_id = lookup.clone();
         let table = block_table.clone();
         let profile = self.profile_decode.load(std::sync::atomic::Ordering::Relaxed);
-        let execution_sampling = execution_sampling(
+        let execution_sampling = decode_sampling(
             sampling_logits.clone(),
             self.config.fusion.device_token_pipeline.enabled(),
         );
@@ -178,6 +178,18 @@ fn device_pipeline(sampling: &SamplingLogits, enabled: bool) -> bool {
         sampling,
         SamplingLogits::None | SamplingLogits::SampleTopK { .. } | SamplingLogits::Sample { .. }
     ) && enabled
+}
+
+/// Decode samples masked rows on the device too, applying the mask's bias to
+/// its logits: `min_tokens` masks every step of a request until its minimum.
+pub(super) fn decode_sampling(
+    sampling: SamplingLogits,
+    device_pipeline_enabled: bool,
+) -> SamplingLogits {
+    if device_pipeline_enabled && matches!(sampling, SamplingLogits::Masked { .. }) {
+        return sampling;
+    }
+    execution_sampling(sampling, device_pipeline_enabled)
 }
 
 pub(super) fn execution_sampling(

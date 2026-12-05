@@ -20,6 +20,12 @@ pub enum MaskedSampling {
 }
 
 impl Array {
+    /// The additive bias rejecting every token outside `allowed` among
+    /// `vocab` logits: zero where allowed, negative infinity elsewhere.
+    pub fn token_mask_bias(allowed: TokenAllowlist<'_>, vocab: usize) -> Result<Self> {
+        Self::from_f32(&additive_mask(allowed, vocab)?, &[i32::try_from(vocab)?])
+    }
+
     /// Selects one token after rejecting every token outside `allowed`.
     /// Logit padding beyond the allowlist vocabulary is always rejected.
     pub fn masked_token_u32(
