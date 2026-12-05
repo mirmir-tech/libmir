@@ -27,7 +27,6 @@ pub(super) enum SharedRoutedExecution {
     Dense {
         router: BoundRouter,
         experts: Box<SelectedDenseMoeBf16>,
-        intermediate: DeviceBuffer<bf16>,
     },
     MxFp4 {
         router: BoundRouter,
@@ -66,20 +65,28 @@ impl SharedRoutedExecution {
                 )?),
                 experts: Box::new(AutoAffineRoutedExperts::new(backend, config, weights, tokens)?),
             }),
-            RoutedSharedMoeWeights::Dense(experts) => Ok(Self::Dense {
-                router: mxfp::router(backend, config, weights, tokens)?,
-                experts: Box::new(SelectedDenseMoeBf16::new(
-                    backend,
-                    tokens,
-                    config.top_k,
-                    experts,
-                    config.activation.into(),
-                )?),
-                intermediate: backend.pool().allocate(
-                    backend.stream(),
-                    experts.intermediate_elements(tokens, config.top_k)?,
-                )?,
-            }),
+            RoutedSharedMoeWeights::Dense(experts) => {
+                // The products run through the shared scratch's routed
+                // intermediate, which these experts must fill exactly.
+                let routed = tokens
+                    .checked_mul(config.top_k)
+                    .and_then(|rows| rows.checked_mul(config.routed_intermediate_size));
+                if routed != Some(experts.intermediate_elements(tokens, config.top_k)?) {
+                    return Err(crate::Error::InvalidExecutionPlan(
+                        "dense routed experts differ from the configured intermediate size",
+                    ));
+                }
+                Ok(Self::Dense {
+                    router: mxfp::router(backend, config, weights, tokens)?,
+                    experts: Box::new(SelectedDenseMoeBf16::new(
+                        backend,
+                        tokens,
+                        config.top_k,
+                        experts,
+                        config.activation.into(),
+                    )?),
+                })
+            },
             RoutedSharedMoeWeights::MxFp4(experts) => {
                 mxfp::mxfp4(backend, config, weights, experts, tokens)
             },
@@ -128,17 +135,14 @@ impl SharedRoutedExecution {
                     &mut scratch.routed_output,
                 )
             },
-            (
-                Self::Dense { router, experts, intermediate },
-                RoutedSharedMoeWeights::Dense(expert_weights),
-            ) => {
+            (Self::Dense { router, experts }, RoutedSharedMoeWeights::Dense(expert_weights)) => {
                 let selection = router.route(backend, input)?;
                 experts.execute(
                     input,
                     selection.indices,
                     selection.weights,
                     expert_weights,
-                    intermediate,
+                    &mut scratch.routed_intermediate,
                     &mut scratch.routed_output,
                 )
             },
