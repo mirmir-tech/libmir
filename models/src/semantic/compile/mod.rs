@@ -1,6 +1,7 @@
 mod activation;
 mod experts;
 mod latent;
+mod prediction;
 mod rotary;
 mod state_space;
 mod tensors;
@@ -55,42 +56,15 @@ pub(super) fn compile(
             logit_divisor: decoder.logits_divisor.unwrap_or(1.0),
             layers,
             block_layout: super::BlockLayoutSpec::Unified,
-            prediction_layers: prediction_layers(decoder, tensors, norm)?,
+            prediction_layers: prediction::prediction_layers(decoder, tensors, norm)?,
             per_layer_input: decoder.per_layer_input.map(|input| super::PerLayerInputSpec {
                 width: input.width,
                 vocab_size: input.vocab_size,
             }),
+            hyper_connections: decoder.hyper_connections,
+            ngram_embedding: decoder.ngram_embedding.clone(),
         },
     })
-}
-
-/// Prediction modules whose tensors the checkpoint carries (Qwen3.5's
-/// `mtp.*`): each a decoder layer with the full-attention layers' mixer and
-/// the decoder's feed-forward. A routed module without its experts, as some
-/// quantizers leave it, cannot run, so the decoder loads without modules.
-fn prediction_layers(
-    decoder: &DecoderConfig,
-    tensors: &TensorCatalog,
-    norm: NormalizationSpec,
-) -> Result<Vec<DecoderLayerSpec>> {
-    let Some(depth) = decoder.prediction_depth else {
-        return Ok(Vec::new());
-    };
-    let carries =
-        |prefix: &str| tensors.tensors.iter().any(|tensor| tensor.name.starts_with(prefix));
-    let Some(full) = (0..decoder.num_hidden_layers)
-        .find(|&index| decoder.layer_type(index) == AttentionLayerType::Full)
-        .filter(|_| carries("mtp."))
-    else {
-        return Ok(Vec::new());
-    };
-    let full = layer(decoder, tensors, full, norm)?;
-    if full.feed_forward.routed().is_some() && !carries("mtp.layers.0.mlp.experts.") {
-        return Ok(Vec::new());
-    }
-    Ok((0..depth.get())
-        .map(|module| DecoderLayerSpec { index: module, ..full.clone() })
-        .collect())
 }
 
 fn layer(
@@ -131,6 +105,7 @@ pub(super) fn linear_mixer(decoder: &DecoderConfig) -> Result<MixerSpec> {
             LinearAttentionKind::KimiDelta => {
                 LinearAttentionKindSpec::KimiDelta { gate_rank: config.key_head_dim }
             },
+            LinearAttentionKind::SigmoidGatedDelta => LinearAttentionKindSpec::SigmoidGatedDelta,
         },
     }))
 }
@@ -184,6 +159,9 @@ fn mixer(decoder: &DecoderConfig, tensors: &TensorCatalog, index: usize) -> Resu
         logit_softcap: decoder.attn_logit_softcapping,
         query_temperature: pattern.rotation_free_temperature.filter(|_| !rotates),
         key_value_source: decoder.key_value_source(index),
+        key_indexer: decoder
+            .key_indexer
+            .filter(|_| decoder.layer_type(index) == AttentionLayerType::Full),
     }))
 }
 

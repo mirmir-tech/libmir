@@ -1,6 +1,8 @@
+mod indexer;
 mod position;
 mod window;
 
+pub use indexer::KeyIndexerSpec;
 pub use position::{
     PositionEncodingSpec, RopeScalingSpec, RotaryAlgorithm, RotaryLayoutSpec, RotarySpec,
 };
@@ -104,6 +106,10 @@ pub struct AttentionSpec {
     /// rotates as that layer's keys do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_value_source: Option<usize>,
+    /// The indexer choosing the keys each query attends to; absent when it
+    /// attends to all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_indexer: Option<KeyIndexerSpec>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +140,9 @@ pub enum LinearAttentionKindSpec {
     /// convolutions, and an output gated by the sigmoid of another projection
     /// of that rank.
     KimiDelta { gate_rank: usize },
+    /// Gated `DeltaNet` whose output norm is gated by the sigmoid of its
+    /// projection instead of its `SiLU` (Qwen4's `output_gate_type`).
+    SigmoidGatedDelta,
 }
 
 impl LinearAttentionKindSpec {

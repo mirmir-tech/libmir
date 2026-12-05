@@ -7,6 +7,7 @@ mod parse;
 mod pattern;
 mod rope;
 mod state_space;
+mod streams;
 
 pub use attention::AttentionLayerType;
 pub use experts::RoutedExpertsConfig;
@@ -115,6 +116,12 @@ pub struct DecoderConfig {
     /// The `DeepSeek` expert layout: leading dense layers, routed and shared
     /// experts, and their router.
     pub routed_experts: Option<RoutedExpertsConfig>,
+    /// Several residual streams mixed around every sublayer (Qwen4).
+    pub hyper_connections: Option<crate::semantic::HyperConnectionsSpec>,
+    /// Hashed n-gram embeddings joining one layer's streams (Qwen4).
+    pub ngram_embedding: Option<crate::semantic::NgramEmbeddingSpec>,
+    /// The indexer choosing each full-attention query's keys (Qwen4).
+    pub key_indexer: Option<crate::semantic::KeyIndexerSpec>,
 }
 
 #[cfg(test)]

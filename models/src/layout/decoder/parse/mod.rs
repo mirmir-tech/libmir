@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::{
     AttentionLayerType, DecoderConfig, attention, defaults, experts, features, latent, rope,
-    state_space,
+    state_space, streams,
 };
 use crate::{error::Result, layout::ModelLayout};
 
@@ -12,9 +12,10 @@ mod fields;
 mod value;
 
 use fields::{
-    attention_scale, decoder_value, hybrid_layer_types, intermediate_size, logits_divisor,
-    max_position_embeddings, prediction_depth, query_key_rows_interleaved, resolve_head_dim,
-    rms_norm_eps, routed_layer_step, shared_expert_intermediate_size, tie_word_embeddings,
+    attention_scale, decoder_value, hybrid_layer_types, intermediate_size, key_value_heads,
+    logits_divisor, max_position_embeddings, prediction_depth, query_key_rows_interleaved,
+    resolve_head_dim, rms_norm_eps, routed_layer_step, shared_expert_intermediate_size,
+    tie_word_embeddings,
 };
 pub(super) use value::{
     invalid, optional_bool, optional_f64, optional_string, optional_usize, require_usize,
@@ -82,11 +83,7 @@ impl DecoderConfig {
             intermediate_size: intermediate_size(decoder)?,
             num_hidden_layers,
             num_attention_heads,
-            num_key_value_heads: optional_usize(
-                decoder,
-                &["num_key_value_heads", "multi_query_group_num", "n_kv_heads"],
-            )?
-            .unwrap_or(num_attention_heads),
+            num_key_value_heads: key_value_heads(decoder, num_attention_heads)?,
             head_dim,
             global_head_dim: optional_usize(decoder, &["global_head_dim"])?,
             num_global_key_value_heads: optional_usize(decoder, &["num_global_key_value_heads"])?,
@@ -147,6 +144,9 @@ impl DecoderConfig {
             state_space,
             routed_experts,
             latent,
+            hyper_connections: streams::hyper_connections(decoder)?,
+            ngram_embedding: streams::ngram_embedding(decoder)?,
+            key_indexer: streams::key_indexer(decoder)?,
         };
         config.validate()?;
         Ok(config)

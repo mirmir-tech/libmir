@@ -161,3 +161,11 @@ pub(super) fn prediction_depth(
     Ok(optional_usize(decoder, &["mtp_num_hidden_layers", "num_nextn_predict_layers"])?
         .and_then(std::num::NonZeroUsize::new))
 }
+
+/// Key/value heads, as many as query heads where undeclared.
+pub(super) fn key_value_heads(value: &Value, query_heads: usize) -> Result<usize> {
+    Ok(
+        optional_usize(value, &["num_key_value_heads", "multi_query_group_num", "n_kv_heads"])?
+            .unwrap_or(query_heads),
+    )
+}

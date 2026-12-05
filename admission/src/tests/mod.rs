@@ -3,6 +3,7 @@ mod fixtures;
 mod golden;
 mod kimi;
 mod latent;
+mod qwen4;
 mod runtimes;
 mod semantics;
 mod state_space;

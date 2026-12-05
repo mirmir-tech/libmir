@@ -5,13 +5,14 @@ mod model;
 mod rotary;
 mod route;
 mod sidecar;
+mod streams;
 mod validation;
 
 pub use attention::{
-    AttentionOutputSpec, AttentionSpec, AttentionWindow, KeyValueRelation, LatentAttentionSpec,
-    LinearAttentionKindSpec, LinearAttentionSpec, MixerSpec, PositionEncodingSpec, QkNormalization,
-    QueryTemperature, RopeScalingSpec, RotaryAlgorithm, RotaryLayoutSpec, RotaryPairingSpec,
-    RotarySpec, StateSpaceSpec, StateSpaceStateDTypeSpec,
+    AttentionOutputSpec, AttentionSpec, AttentionWindow, KeyIndexerSpec, KeyValueRelation,
+    LatentAttentionSpec, LinearAttentionKindSpec, LinearAttentionSpec, MixerSpec,
+    PositionEncodingSpec, QkNormalization, QueryTemperature, RopeScalingSpec, RotaryAlgorithm,
+    RotaryLayoutSpec, RotaryPairingSpec, RotarySpec, StateSpaceSpec, StateSpaceStateDTypeSpec,
 };
 pub use feed_forward::{
     ActivationSpec, ExpertGroupLimit, FeedForwardSpec, RoutedExpertsSpec, RouterNormalization,
@@ -22,6 +23,7 @@ pub use model::{
     NormPlacement, NormalizationKind, NormalizationSpec, PerLayerInputSpec, SemanticModelSpec,
 };
 pub use route::RoutedExpert;
+pub use streams::{HyperConnectionsSpec, NgramEmbeddingSpec};
 
 use crate::{
     error::Result,

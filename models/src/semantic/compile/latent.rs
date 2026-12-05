@@ -41,6 +41,8 @@ pub(super) fn compile(
             block_layout: BlockLayoutSpec::Unified,
             prediction_layers: Vec::new(),
             per_layer_input: None,
+            hyper_connections: None,
+            ngram_embedding: None,
         },
     })
 }

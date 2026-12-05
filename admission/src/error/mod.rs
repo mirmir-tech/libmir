@@ -53,6 +53,14 @@ pub enum Unlowerable {
     /// Kimi Delta Attention outside a latent attention decoder, the only one
     /// that loads it.
     KimiDeltaWithoutLatent,
+    /// Several residual streams mixed around every sublayer (Qwen4).
+    HyperConnections,
+    /// Hashed n-gram embeddings joining a layer's streams (Qwen4).
+    NgramEmbedding,
+    /// Attention over the keys an indexer selects (Qwen4).
+    KeyIndexer,
+    /// Gated `DeltaNet` gating its output by a sigmoid (Qwen4).
+    SigmoidGatedDelta,
     /// A latent query temperature counting positions from other than zero.
     LatentQueryTemperatureOffset { offset: usize },
     /// Latent routed experts without a projected latent space.
@@ -162,6 +170,18 @@ impl fmt::Display for Unlowerable {
             },
             Self::KimiDeltaWithoutLatent => formatter
                 .write_str("Kimi Delta Attention runs only between latent attention layers"),
+            Self::HyperConnections => {
+                formatter.write_str("residual hyper-connections are not implemented yet")
+            },
+            Self::NgramEmbedding => {
+                formatter.write_str("n-gram embeddings are not implemented yet")
+            },
+            Self::KeyIndexer => {
+                formatter.write_str("indexed sparse attention is not implemented yet")
+            },
+            Self::SigmoidGatedDelta => {
+                formatter.write_str("sigmoid-gated Gated DeltaNet output is not implemented yet")
+            },
             Self::LatentQueryTemperatureOffset { offset } => {
                 write!(formatter, "latent queries temper positions from zero, not from {offset}")
             },

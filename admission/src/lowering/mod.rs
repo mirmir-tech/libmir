@@ -6,6 +6,7 @@
 
 mod feed_forward;
 pub(crate) mod linear;
+pub(crate) mod streams;
 
 pub use feed_forward::{Activation, Clamp, Experts, FeedForwardLowering, lower_feed_forward};
 use models::semantic::{AttentionWindow, KeyValueRelation, MixerSpec, QkNormalization};

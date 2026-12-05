@@ -10,6 +10,7 @@ mod latent;
 mod llama4;
 mod mistral;
 mod phimoe;
+mod qwen4;
 mod rope;
 mod router;
 mod sharing;

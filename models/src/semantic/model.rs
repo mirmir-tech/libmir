@@ -38,6 +38,13 @@ pub struct DecoderSpec {
     /// Per-layer inputs beside the residual stream (Gemma 4's E models).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub per_layer_input: Option<PerLayerInputSpec>,
+    /// A residual of several streams mixed around every sublayer; absent
+    /// for one stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hyper_connections: Option<super::HyperConnectionsSpec>,
+    /// Hashed n-gram embeddings joining one layer's streams.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ngram_embedding: Option<super::NgramEmbeddingSpec>,
 }
 
 /// Every layer's `width`-wide input beside the residual stream.

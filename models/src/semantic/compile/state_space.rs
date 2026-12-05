@@ -83,6 +83,8 @@ pub(super) fn compile(
             },
             prediction_layers,
             per_layer_input: None,
+            hyper_connections: None,
+            ngram_embedding: None,
         },
     })
 }
@@ -148,6 +150,7 @@ fn attention(decoder: &DecoderConfig) -> Result<MixerSpec> {
         logit_softcap: None,
         query_temperature: None,
         key_value_source: None,
+        key_indexer: None,
     }))
 }
 

@@ -43,11 +43,17 @@ pub fn linear_neighbours(layers: &[DecoderLayerSpec]) -> Result<()> {
             return None;
         };
         let feature = match linear.kind {
-            LinearAttentionKindSpec::GatedDelta if latent => Unlowerable::GatedDeltaBesideLatent,
+            LinearAttentionKindSpec::GatedDelta | LinearAttentionKindSpec::SigmoidGatedDelta
+                if latent =>
+            {
+                Unlowerable::GatedDeltaBesideLatent
+            },
             LinearAttentionKindSpec::KimiDelta { .. } if !latent => {
                 Unlowerable::KimiDeltaWithoutLatent
             },
-            LinearAttentionKindSpec::GatedDelta | LinearAttentionKindSpec::KimiDelta { .. } => {
+            LinearAttentionKindSpec::GatedDelta
+            | LinearAttentionKindSpec::SigmoidGatedDelta
+            | LinearAttentionKindSpec::KimiDelta { .. } => {
                 return None;
             },
         };

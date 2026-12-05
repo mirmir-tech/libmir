@@ -54,6 +54,7 @@ impl CudaDecoderPlan {
         let decoder = &spec.decoder;
         let layers = decoder.layers.iter().map(lower_layer).collect::<Result<Vec<_>>>()?;
         crate::lowering::linear::linear_neighbours(&decoder.layers)?;
+        crate::lowering::streams::unsupported_qwen4(spec)?;
         let repeated = RepeatedLayer::of(spec, &layers).map(Box::new);
         let mut features = lower_features(spec, declared_attention_scale)?;
         if repeated.is_none() {

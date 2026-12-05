@@ -65,6 +65,7 @@ pub(super) struct Lowered {
 impl Lowered {
     pub fn lower(spec: &SemanticModelSpec, declared_attention_scale: Option<f64>) -> Result<Self> {
         linear_neighbours(&spec.decoder.layers)?;
+        crate::lowering::streams::unsupported_qwen4(spec)?;
         Ok(Self {
             layers: spec.decoder.layers.iter().map(lower_layer).collect::<Result<_>>()?,
             final_norm: lower_normalization(None, spec.decoder.final_norm)?,

@@ -87,6 +87,7 @@ fn spec(
                     logit_softcap: None,
                     query_temperature: None,
                     key_value_source: None,
+                    key_indexer: None,
                 }),
                 feed_forward: FeedForwardSpec::Routed {
                     routed: RoutedExpertsSpec {
@@ -104,6 +105,8 @@ fn spec(
             block_layout: BlockLayoutSpec::Unified,
             prediction_layers: Vec::new(),
             per_layer_input: None,
+            hyper_connections: None,
+            ngram_embedding: None,
         },
     }
 }

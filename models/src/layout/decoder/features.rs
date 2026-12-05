@@ -29,6 +29,9 @@ pub enum LinearAttentionKind {
     /// and value heads of one width, which its gate projections share as
     /// their rank.
     KimiDelta,
+    /// Gated `DeltaNet` gating its output by a sigmoid (`output_gate_type`
+    /// `sigmoid`, Qwen4) instead of `SiLU`.
+    SigmoidGatedDelta,
 }
 
 /// How the stored `DeltaNet` tensors relate to the Hugging Face modules.
@@ -86,7 +89,11 @@ pub(super) fn linear_attention(value: &Value) -> Result<Option<LinearAttentionCo
                 return Err(invalid(format!("unknown {LINEAR_ATTENTION_LAYOUT} `{other}`")));
             },
         },
-        kind: LinearAttentionKind::GatedDelta,
+        kind: match optional_string(value, "output_gate_type")?.as_deref() {
+            None | Some("silu" | "swish") => LinearAttentionKind::GatedDelta,
+            Some("sigmoid") => LinearAttentionKind::SigmoidGatedDelta,
+            Some(other) => return Err(invalid(format!("unknown output_gate_type `{other}`"))),
+        },
     }))
 }
 
