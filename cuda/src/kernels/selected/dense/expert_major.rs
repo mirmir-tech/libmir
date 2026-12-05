@@ -18,7 +18,8 @@ cuda_export!(PrefixKernel = "libmir_cuda_selected_dense_dispatch_prefix"(
 cuda_export!(ScatterKernel = "libmir_cuda_selected_dense_dispatch_scatter"(
     selected: &DeviceBuffer<u32>, offsets: &DeviceBuffer<u32>,
     cursors: &mut DeviceBuffer<u32>, assignments: &mut DeviceBuffer<u32>,
-    experts_out: &mut DeviceBuffer<u32>, count: u32, experts: u32,
+    experts_out: &mut DeviceBuffer<u32>, rows: &mut DeviceBuffer<u32>, count: u32,
+    experts: u32,
 ));
 cuda_export!(GatedKernel = "libmir_cuda_selected_dense_gated_expert_major_bf16"(
     input: &DeviceBuffer<bf16>, assignments: &DeviceBuffer<u32>,
@@ -42,6 +43,8 @@ pub struct SelectedDenseDispatch<'a> {
     pub cursors: &'a mut DeviceBuffer<u32>,
     pub assignments: &'a mut DeviceBuffer<u32>,
     pub experts: &'a mut DeviceBuffer<u32>,
+    /// The compact row of every assignment, or `u32::MAX` without an expert.
+    pub rows: &'a mut DeviceBuffer<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -115,6 +118,7 @@ impl SelectedDenseMoe {
                 &mut *dispatch.cursors,
                 &mut *dispatch.assignments,
                 &mut *dispatch.experts,
+                &mut *dispatch.rows,
                 narrow(assignments)?,
                 narrow(spec.expert_count)?,
             ),

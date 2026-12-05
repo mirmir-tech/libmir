@@ -21,10 +21,10 @@ cuda_export!(ActivateKernel = "libmir_cuda_selected_dense_activate_compact_bf16"
     features: u32, routes: u32, activation: u32, alpha: f32,
     limit: f32, up_shift: f32,
 ));
-cuda_export!(RouteKernel = "libmir_cuda_selected_dense_route_compact_bf16"(
-    input: &DeviceBuffer<bf16>, assignments: &DeviceBuffer<u32>,
-    routing: &DeviceBuffer<bf16>, partial: &mut DeviceBuffer<f32>,
-    features: u32, routes: u32,
+cuda_export!(RouteKernel = "libmir_cuda_selected_dense_route_finalize_bf16"(
+    input: &DeviceBuffer<bf16>, rows: &DeviceBuffer<u32>,
+    routing: &DeviceBuffer<bf16>, output: &mut DeviceBuffer<bf16>,
+    features: u32, selected_count: u32,
 ));
 
 #[derive(Clone, Debug)]
@@ -134,6 +134,8 @@ impl SelectedDenseMoe {
         )?)
     }
 
+    /// Every token's selected experts' compact outputs, weighed by their
+    /// routing and summed into `launch.output`, in one pass over the rows.
     pub fn route_compact(
         &self,
         stream: &Stream,
@@ -144,19 +146,24 @@ impl SelectedDenseMoe {
         let spec = self.spec();
         let routes = product(spec.tokens, spec.selected_count)?;
         require("dense compact projected", product(routes, spec.input_features)?, input.len())?;
-        self.tensor_core.route.launch(
+        require("dense compact routing", routes, launch.routing.len())?;
+        require(
+            "dense compact output",
+            product(spec.tokens, spec.input_features)?,
+            launch.output.len(),
+        )?;
+        Ok(self.tensor_core.route.launch(
             stream,
-            linear(product(routes, spec.input_features)?)?,
+            super::launch::finalize(spec)?,
             (
                 input,
-                &*dispatch.assignments,
+                &*dispatch.rows,
                 launch.routing,
-                &mut *launch.partial,
+                &mut *launch.output,
                 narrow(spec.input_features)?,
-                narrow(routes)?,
+                narrow(spec.selected_count)?,
             ),
-        )?;
-        self.finalize(stream, launch)
+        )?)
     }
 }
 

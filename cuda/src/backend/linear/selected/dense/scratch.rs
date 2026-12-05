@@ -1,7 +1,6 @@
 //! Buffers of one selected-expert shape, shared by every layer that runs it:
 //! layers execute one after another on the runtime stream, so a 2,048-token
-//! prefill of a 26-layer, 256-expert model needs one set of about 400 MB,
-//! not twenty-six.
+//! prefill of a 26-layer, 256-expert model needs one set, not twenty-six.
 
 use mircuda::DeviceBuffer;
 
@@ -38,7 +37,9 @@ impl SelectedDenseScratch {
         operation: &SelectedDenseMoe,
     ) -> Result<Self> {
         let assignments = product(key.tokens, key.selected)?;
-        let partial_elements = if key.tokens == 1 || key.expert_major {
+        // Only the one-token reduction keeps FP32 partials: expert-major
+        // execution sums its compact rows per token directly.
+        let partial_elements = if key.tokens == 1 {
             product(assignments, key.input)?
         } else {
             1
@@ -64,6 +65,7 @@ pub(super) struct ExpertMajorScratch {
     cursors: DeviceBuffer<u32>,
     assignments: DeviceBuffer<u32>,
     experts: DeviceBuffer<u32>,
+    rows: DeviceBuffer<u32>,
 }
 
 impl ExpertMajorScratch {
@@ -75,6 +77,7 @@ impl ExpertMajorScratch {
             cursors: allocate(experts)?,
             assignments: allocate(assignments)?,
             experts: allocate(assignments)?,
+            rows: allocate(assignments)?,
         })
     }
 
@@ -85,6 +88,7 @@ impl ExpertMajorScratch {
             cursors: &mut self.cursors,
             assignments: &mut self.assignments,
             experts: &mut self.experts,
+            rows: &mut self.rows,
         }
     }
 }
