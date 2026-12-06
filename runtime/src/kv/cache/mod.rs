@@ -26,6 +26,9 @@ pub struct KvCache {
     /// whole configured cache, which a first-in-first-out list walks through.
     free: BTreeSet<BlockId>,
     residency: KvResidency,
+    /// Blocks freed since the backend last heard of them, under
+    /// [`KvResidency::Mapped`]: their storage can return its memory.
+    freed: Vec<BlockId>,
     /// One past the highest block taken so far.
     resident: u32,
     prefix: PrefixCache,
@@ -62,6 +65,7 @@ impl KvCache {
             blocks: cache_blocks,
             free,
             residency,
+            freed: Vec::new(),
             resident: 0,
             prefix: PrefixCache::default(),
             counters: CacheCounters::default(),
@@ -154,7 +158,20 @@ impl KvCache {
             let _removed = self.prefix.remove(hash);
         }
         let _inserted = self.free.insert(id);
+        self.note_freed(id);
         Ok(true)
+    }
+
+    /// Records a block freed while storage maps blocks individually.
+    pub(super) fn note_freed(&mut self, id: BlockId) {
+        if self.residency == KvResidency::Mapped {
+            self.freed.push(id);
+        }
+    }
+
+    /// Blocks freed since the last call (`Mapped` residency only).
+    pub(crate) fn take_freed(&mut self) -> Vec<BlockId> {
+        std::mem::take(&mut self.freed)
     }
 
     pub fn evict_prefix(&mut self, hash: BlockHash) -> Result<bool> {

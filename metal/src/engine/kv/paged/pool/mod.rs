@@ -8,9 +8,14 @@ use std::{
 
 use crate::engine::{Array, Error, KvPageFormat, Result, Stream};
 
+mod backing;
+mod freed;
 mod growth;
 mod key;
 mod moves;
+mod sparse;
+use backing::create;
+pub(super) use backing::{ArenaSize, Backing};
 pub(super) use growth::target as growth_target;
 pub(super) use key::ArenaKey;
 
@@ -68,6 +73,7 @@ pub(super) struct Arena {
     pub(super) page_size: usize,
     pub(super) kv_heads: usize,
     pub(super) head_dim: usize,
+    pub(super) backing: Backing,
     /// Test-only slot tracking for legacy multi-session tests that do not bind
     /// a `runtime::kv::BlockTable`. Never exists in production builds.
     #[cfg(test)]
@@ -103,7 +109,7 @@ impl PagedArenaPool {
         page_size: usize,
         format: KvPageFormat,
         keys: &Array,
-        capacity: usize,
+        size: ArenaSize,
         stream: &Stream,
     ) -> Result<Arc<Mutex<Arena>>> {
         let dimensions = keys.native().shape()?.dimensions().to_vec();
@@ -122,7 +128,7 @@ impl PagedArenaPool {
         if let Some(arena) = arenas.get(&key) {
             return Ok(Arc::clone(arena));
         }
-        let arena = Arc::new(Mutex::new(create(key, capacity, stream)?));
+        let arena = Arc::new(Mutex::new(create(key, size, stream)?));
         arenas.insert(key, Arc::clone(&arena));
         drop(arenas);
         Ok(arena)
@@ -178,48 +184,6 @@ impl PagedArenaPool {
             .map_err(|_| Error::InvalidModel("paged arena pool lock was poisoned".into()))?;
         Ok(arenas.len())
     }
-}
-
-fn create(key: ArenaKey, capacity: usize, stream: &Stream) -> Result<Arena> {
-    if capacity == 0 {
-        return Err(Error::KvPageCapacity {
-            layer: key.layer,
-            required: 1,
-            maximum: 0,
-        });
-    }
-    let shape = mirtal::Shape::new([key.kv_heads, capacity, key.page_size, key.stored_dim])?;
-    let graph = stream.native().graph();
-    let keys = Array::from_native(graph.full(&shape, 0.0, key.dtype)?)?;
-    let values = Array::from_native(graph.full(&shape, 0.0, key.dtype)?)?;
-    let pages = if key.format.quantized() {
-        let scale_shape = mirtal::Shape::new([key.kv_heads, capacity, key.page_size])?;
-        ArenaPages::Quantized {
-            keys,
-            values,
-            key_scales: Array::from_native(graph.full(
-                &scale_shape,
-                1.0,
-                mirtal::DType::Float32,
-            )?)?,
-            value_scales: Array::from_native(graph.full(
-                &scale_shape,
-                1.0,
-                mirtal::DType::Float32,
-            )?)?,
-        }
-    } else {
-        ArenaPages::Native { keys, values }
-    };
-    Ok(Arena {
-        pages,
-        capacity,
-        page_size: key.page_size,
-        kv_heads: key.kv_heads,
-        head_dim: key.head_dim,
-        #[cfg(test)]
-        unbound_refs: vec![0; capacity],
-    })
 }
 
 #[cfg(test)]

@@ -16,13 +16,18 @@ pub(super) fn ensure(
     let needed = end.div_ceil(store.page_size);
     if store.storage.is_none() {
         let initial = super::pool::growth_target(0, needed.max(1), store.capacity)?;
-        let arena = store
-            .pool
-            .acquire(store.layer, store.page_size, store.format, keys, initial, stream)?;
+        let arena = store.pool.acquire(
+            store.layer,
+            store.page_size,
+            store.format,
+            keys,
+            super::pool::ArenaSize { initial, maximum: store.capacity },
+            stream,
+        )?;
         let (arena_capacity, initial_ids) = {
             let mut guard = lock(&arena)?;
             let ids = desired_page_ids(store, &[], needed, &mut guard)?;
-            if guard.grow(required_pages(&ids), store.capacity, stream)? {
+            if guard.provide(&ids, store.capacity, stream)? {
                 store.pool.note_outgrown();
             }
             let cap = guard.capacity;
@@ -46,7 +51,7 @@ pub(super) fn ensure(
         let storage = store.storage.as_ref().ok_or(Error::NullHandle("paged storage"))?;
         let mut guard = lock(&storage.arena)?;
         let ids = desired_page_ids(store, &storage.page_ids, needed, &mut guard)?;
-        if guard.grow(required_pages(&ids), store.capacity, stream)? {
+        if guard.provide(&ids, store.capacity, stream)? {
             store.pool.note_outgrown();
         }
         let cap = guard.capacity;
@@ -158,12 +163,6 @@ fn desired_page_ids(
         }
         Ok(ids)
     }
-}
-
-/// The pages an arena holds for `ids`: up to the highest, as it is indexed
-/// by them directly.
-fn required_pages(ids: &[u32]) -> usize {
-    ids.iter().max().map_or(0, |&id| id as usize + 1)
 }
 
 fn table_capacity(count: usize, arena_capacity: usize) -> usize {

@@ -14,6 +14,10 @@ const ALLOCATOR_PRESSURE_PERCENT: usize = 85;
 const PACKED_PREFILL_RESERVE_DIVISOR: usize = 8;
 const PACKED_PREFILL_MINIMUM_RESERVE: usize = 2 * 1024 * 1024 * 1024;
 const PACKED_PREFILL_WORKSPACE_COPIES: usize = 8;
+/// The widest head MLX's fused attention takes in prefill.
+const FUSED_PREFILL_MAX_HEAD_DIM: usize = 256;
+/// Scores and their softmax, both resident in unfused attention.
+const SCORE_COPIES: usize = 2;
 
 mod history;
 mod moves;
@@ -76,8 +80,10 @@ impl LoadedModel {
                 .ok_or(crate::engine::Error::ShapeOverflow)?;
             largest_context = largest_context.max(bytes);
         }
+        let scores = self.materialized_score_bytes(batch, sequence, context)?;
         let workspace = largest_context
             .checked_mul(PACKED_PREFILL_WORKSPACE_COPIES)
+            .and_then(|bytes| bytes.checked_add(scores))
             .ok_or(crate::engine::Error::ShapeOverflow)?;
         let reserve = (usable / PACKED_PREFILL_RESERVE_DIVISOR).max(PACKED_PREFILL_MINIMUM_RESERVE);
         let fits = memory
@@ -97,6 +103,41 @@ impl LoadedModel {
             "planned packed Metal prefill workspace"
         );
         Ok(fits)
+    }
+
+    /// The scores and probabilities a packed prefill step holds at once for
+    /// its widest layer whose attention MLX cannot fuse (head width past
+    /// [`FUSED_PREFILL_MAX_HEAD_DIM`]): Gemma 4's 512-wide global layers
+    /// materialize `batch · heads · sequence · context` of them, 8.9 GB for
+    /// three 1355-token rows over 34k tokens, which ran the GPU out of memory.
+    fn materialized_score_bytes(
+        &self,
+        batch: usize,
+        sequence: usize,
+        context: usize,
+    ) -> Result<usize> {
+        let Some(contract) = self.info.contract.as_ref() else {
+            return Ok(0);
+        };
+        let heads = contract
+            .semantic
+            .decoder
+            .layers
+            .iter()
+            .filter_map(|layer| match &layer.mixer {
+                models::semantic::MixerSpec::SoftmaxAttention(attention)
+                    if attention.head_dim > FUSED_PREFILL_MAX_HEAD_DIM =>
+                {
+                    Some(attention.query_heads)
+                },
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
+        Ok([batch, heads, sequence, context, size_of::<f32>(), SCORE_COPIES]
+            .into_iter()
+            .try_fold(1_usize, usize::checked_mul)
+            .ok_or(crate::engine::Error::ShapeOverflow)?)
     }
 
     pub(crate) fn flush_decode_graphs(&self) -> Result<()> {

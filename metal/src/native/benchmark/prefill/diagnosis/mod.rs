@@ -214,6 +214,7 @@ fn request(
             cache_checkpoints: (2048..context).step_by(2048).collect(),
             block_table: BlockTable::with_block_size(16),
             block_moves: Vec::new(),
+            freed_blocks: Vec::new(),
             cached_tokens: 0,
             generation_tokens: None,
             sampling_logits: SamplingLogits::None,
