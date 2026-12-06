@@ -93,7 +93,7 @@ extern "C" __global__ void libmir_cuda_latent_prepare_unrotated_bf16(
   __shared__ float scratch[32];
   const unsigned int token = blockIdx.x;
   if (token >= tokens) return;
-  const __nv_bfloat16* source = latent + token * LATENT_ROW;
+  const __nv_bfloat16* source = latent + size_t(token) * LATENT_ROW;
   float squares = 0.0f;
   for (unsigned int d = threadIdx.x; d < LIBMIR_LATENT_RANK; d += blockDim.x) {
     const float value = __bfloat162float(source[d]);
@@ -137,7 +137,7 @@ extern "C" __global__ void libmir_cuda_latent_prepare_bf16(
   __shared__ float scratch[32];
   const unsigned int token = blockIdx.x;
   if (token >= tokens) return;
-  const __nv_bfloat16* source = latent + token * LATENT_ROW;
+  const __nv_bfloat16* source = latent + size_t(token) * LATENT_ROW;
   float squares = 0.0f;
   for (unsigned int d = threadIdx.x; d < LIBMIR_LATENT_RANK; d += blockDim.x) {
     const float value = __bfloat162float(source[d]);

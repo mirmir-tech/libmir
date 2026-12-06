@@ -198,11 +198,34 @@ impl LatentExpansion {
 }
 
 /// The fused attention width for the query/key and value widths: paged
-/// `FlashAttention` 2 runs 64-, 128- and 256-wide heads (the 192-wide
-/// `DeepSeek` keys pad to 256); wider geometries keep absorbed attention.
+/// `FlashAttention` 2 runs 64-, 128-, 192- and 256-wide heads; wider
+/// geometries keep absorbed attention.
+const PAGED_HEAD_DIMS: [usize; 4] = [64, 128, 192, 256];
+
+impl LatentExpansionBuffers {
+    pub(super) fn check_window_capacity(
+        &self,
+        token_heads: usize,
+        elements: usize,
+        values: usize,
+    ) -> Result<()> {
+        let valid = self.sequences > 0
+            && self.queries.len() >= elements
+            && self.statistics.len() >= token_heads
+            && self.merged.len() >= values
+            && self.merged_statistics.len() >= token_heads
+            && self.output.as_ref().is_none_or(|out| out.len() >= elements);
+        if valid {
+            Ok(())
+        } else {
+            Err(Error::InvalidPagedKv("latent expansion buffers too small for windows"))
+        }
+    }
+}
+
 fn head_dim(spec: LatentAttentionSpec) -> Option<usize> {
     let width = (spec.nope_dim + spec.rope_dim).max(spec.value_dim);
-    [64, 128, 192, 256].into_iter().find(|&dim| dim >= width)
+    PAGED_HEAD_DIMS.into_iter().find(|&dim| dim >= width)
 }
 
 const fn operand(leading: usize, stride: usize, transposed: bool) -> CublasGemmOperand {

@@ -10,8 +10,8 @@ use super::{
 use crate::{
     Error, PagedKvCache, Result,
     kernels::{
-        LatentAttentionInputs, LatentAttentionLayer, LatentCacheView, LatentRotary, LatentSegment,
-        LatentSegmentedLaunch, latent_segments,
+        LatentAttentionInputs, LatentAttentionLayer, LatentCacheView, LatentExpandedRow,
+        LatentExpansion, LatentRotary, LatentSegment, LatentSegmentedLaunch, latent_segments,
     },
 };
 
@@ -88,7 +88,6 @@ impl CudaLatentAttentionExecution {
         // Sequences whose queries repay expanding their contexts attend
         // expanded: at once where the contexts fit the expansion, long
         // sequences window by window; the rest stays absorbed.
-        let segments = placement.expanded.and_then(|rows| self.segments(rows.rows()));
         match (placement.expanded, &mut self.expansion, expansion_buffers) {
             (Some(rows), Some(expansion), Some(buffers))
                 if repays(rows.rows()) && expansion.admits(buffers, rows.rows()) =>
@@ -99,7 +98,9 @@ impl CudaLatentAttentionExecution {
                 )?;
             },
             (Some(rows), Some(expansion), Some(buffers))
-                if let (Some(segments), Some(plans)) = (segments, &mut self.segment_plans) =>
+                if let Some(plans) = &mut self.segment_plans
+                    && let Some(segments) =
+                        segments_for(expansion, self.attention.spec().block_size, rows.rows()) =>
             {
                 let launch = LatentSegmentedLaunch {
                     context: &self.backend.inner.context,
@@ -134,34 +135,35 @@ impl CudaLatentAttentionExecution {
 /// [`EXPANDED_MIN_QUERIES`]: one sequence's queries repay only its context.
 /// Contexts within [`EXPANDED_QUERY_RATIO`] rows per query expand as well,
 /// as short prompts always have.
-pub(super) fn repays(rows: &[crate::kernels::LatentExpandedRow]) -> bool {
+pub(super) fn repays(rows: &[LatentExpandedRow]) -> bool {
+    if rows.is_empty() {
+        return false;
+    }
     let (queries, weighted, contexts) =
         rows.iter()
             .fold((0_usize, 0_usize, 0_usize), |(queries, weighted, contexts), row| {
                 let context = row.context();
                 (
-                    queries + row.tokens,
+                    queries.saturating_add(row.tokens),
                     weighted.saturating_add(context.saturating_mul(row.tokens)),
-                    contexts + context,
+                    contexts.saturating_add(context),
                 )
             });
     weighted >= contexts.saturating_mul(EXPANDED_MIN_QUERIES)
         || queries.saturating_mul(EXPANDED_QUERY_RATIO) >= contexts
 }
 
-impl CudaLatentAttentionExecution {
-    /// How `rows` split, when some attend in windows.
-    fn segments(&self, rows: &[crate::kernels::LatentExpandedRow]) -> Option<Vec<LatentSegment>> {
-        let expansion = self.expansion.as_ref()?;
-        let block_size = self.attention.spec().block_size;
-        latent_segments(rows, |row| {
-            windows_repay(row) && expansion.windows(row, block_size).is_some()
-        })
-    }
+/// How `rows` split, when some attend in windows.
+fn segments_for(
+    expansion: &LatentExpansion,
+    block_size: usize,
+    rows: &[LatentExpandedRow],
+) -> Option<Vec<LatentSegment>> {
+    latent_segments(rows, |row| windows_repay(row) && expansion.windows(row, block_size).is_some())
 }
 
 /// Whether a row attends in windows of its own beside other rows.
-pub(super) const fn windows_repay(row: crate::kernels::LatentExpandedRow) -> bool {
+pub(super) const fn windows_repay(row: LatentExpandedRow) -> bool {
     row.tokens >= EXPANDED_MIN_QUERIES
 }
 

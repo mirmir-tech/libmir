@@ -2,13 +2,16 @@
 //! attend on their own, window by window, and the rows between them (decode
 //! rows, prompt tails) stay absorbed together.
 
-use std::{collections::HashMap, ops::Range};
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    ops::Range,
+};
 
 use mircuda::{Compiler, Context, DeviceBuffer, Stream, bf16};
 
 use super::{LatentExpandedRow, LatentExpansion, LatentExpansionBuffers};
 use crate::{
-    Result,
+    Error, Result,
     kernels::mla::{
         LatentAbsorption, LatentAttention, LatentAttentionInputs, LatentAttentionLayer,
         LatentAttentionSpec, LatentAttentionWorkspace, LatentCacheView, LatentUpLayout,
@@ -17,6 +20,8 @@ use crate::{
 
 /// Absorption plans of partial launches kept at once.
 const RETAINED_ABSORPTIONS: usize = 16;
+/// Initial split count for the split-capable kernel template.
+const INITIAL_SPLITS: usize = 2;
 
 /// Consecutive queries of a launch that attend in one way.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -58,13 +63,13 @@ pub fn latent_segments(
 #[derive(Debug)]
 pub struct LatentSegmentPlans {
     split: LatentAttention,
-    absorptions: HashMap<usize, LatentAbsorption>,
+    absorptions: HashMap<(usize, LatentUpLayout), LatentAbsorption>,
 }
 
 impl LatentSegmentPlans {
     /// Plans for segments of launches with geometry `spec`.
     pub fn compile(compiler: &Compiler, spec: LatentAttentionSpec) -> Result<Self> {
-        let spec = LatentAttentionSpec { splits: 2, ..spec };
+        let spec = LatentAttentionSpec { splits: INITIAL_SPLITS, ..spec };
         Ok(Self {
             split: LatentAttention::compile(compiler, spec)?,
             absorptions: HashMap::new(),
@@ -81,25 +86,24 @@ impl LatentSegmentPlans {
         tokens: usize,
     ) -> Result<(LatentAttention, &mut LatentAbsorption)> {
         let spec = whole.spec();
-        if !self.absorptions.contains_key(&tokens) {
-            if self.absorptions.len() >= RETAINED_ABSORPTIONS {
-                self.absorptions.clear();
-            }
-            let plan = LatentAbsorption::new(context, stream, spec, layout, tokens)?;
-            self.absorptions.insert(tokens, plan);
+        let key = (tokens, layout);
+        if !self.absorptions.contains_key(&key) && self.absorptions.len() >= RETAINED_ABSORPTIONS {
+            self.absorptions.clear();
         }
+        let absorption = match self.absorptions.entry(key) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                entry.insert(LatentAbsorption::new(context, stream, spec, layout, tokens)?)
+            },
+        };
         // The workspace holds the whole launch's queries times its splits.
         let held = spec.max_queries * spec.splits / tokens.max(1);
-        let splits = LatentAttentionSpec::splits(spec.heads, tokens).min(held);
+        let splits = LatentAttentionSpec::splits(spec.heads, tokens).min(held).max(1);
         let attention = if splits > 1 {
             self.split.with_splits(splits)
         } else {
-            whole.clone()
+            whole.with_splits(1)
         };
-        let absorption = self
-            .absorptions
-            .get_mut(&tokens)
-            .ok_or(crate::Error::InvalidPagedKv("segment absorption plan is missing"))?;
         Ok((attention, absorption))
     }
 }
@@ -154,6 +158,9 @@ impl LatentSegmentedLaunch<'_> {
             };
             match segment {
                 LatentSegment::Windows { sequence, .. } => {
+                    let row = *self.rows.get(*sequence).ok_or(Error::InvalidPagedKv(
+                        "latent window segment sequence is out of range",
+                    ))?;
                     let first = sequence * table_stride;
                     let tables = block_tables.slice(first..first + table_stride)?;
                     let cache = LatentCacheView {
@@ -163,13 +170,7 @@ impl LatentSegmentedLaunch<'_> {
                     };
                     let scratch = (&mut *workspace, &mut *buffers);
                     self.attention.execute_expanded_windows(
-                        self.stream,
-                        expansion,
-                        self.layer,
-                        cache,
-                        inputs,
-                        self.rows[*sequence],
-                        scratch,
+                        self.stream, expansion, self.layer, cache, inputs, row, scratch,
                         &mut attended,
                     )?;
                 },

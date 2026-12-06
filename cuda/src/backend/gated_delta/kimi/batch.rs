@@ -20,14 +20,16 @@ impl CudaKimiDeltaExecution {
         states: &[&mut CudaGatedDeltaState],
         output: &DeviceBuffer<bf16>,
     ) -> Result<()> {
-        let Some(first) = states.first() else {
+        if states.is_empty() {
             return Err(Error::InvalidDecoderKernel("Kimi Delta packed batch is empty"));
-        };
+        }
         if !self.tokens.is_multiple_of(states.len()) {
             return Err(Error::InvalidDecoderKernel("Kimi Delta packed row mismatch"));
         }
         let row_tokens = self.tokens / states.len();
-        self.validate(input, first, output)?;
+        for state in states {
+            self.validate(input, state, output)?;
+        }
         let supported = match &self.batch_state {
             Some(batch) => batch.lock()?.supports(states.len(), row_tokens),
             None => false,

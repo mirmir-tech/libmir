@@ -1,6 +1,8 @@
 use std::{
+    collections::{HashMap, hash_map::Entry},
     fs::File,
     io::{Read, Seek, SeekFrom},
+    path::PathBuf,
 };
 
 use mircuda::{DeviceBuffer, PinnedBuffer, bf16};
@@ -14,6 +16,9 @@ use crate::{
     CudaBackend, CudaTensor, CudaTensorSet, Error, Result, kernels::DenseExpertInterleave,
     tensor::release_file_cache,
 };
+
+const BF16_DTYPE: &str = "BF16";
+const STAGING_SLOTS: usize = 2;
 
 /// Where per-expert tensors come from: the uploaded set, or, for those the
 /// upload left on disk, the checkpoint itself.
@@ -106,11 +111,17 @@ fn bank(
             parts.len()
         )));
     }
-    let matrix = output * input;
+    let matrix = output
+        .checked_mul(input)
+        .ok_or_else(|| Error::UnsupportedDecoderLayer("expert matrix size overflow".into()))?;
+    let total = experts
+        .checked_mul(matrix)
+        .ok_or_else(|| Error::UnsupportedDecoderLayer("expert bank size overflow".into()))?;
     let stream = &backend.inner.stream;
-    let mut bank = backend.inner.pool.allocate(stream, experts * matrix)?;
+    let mut bank = backend.inner.pool.allocate(stream, total)?;
     // Two stagings alternate, so reading one expert overlaps copying the last.
-    let mut stagings: [Option<PinnedBuffer<bf16>>; 2] = [None, None];
+    let mut stagings: [Option<PinnedBuffer<bf16>>; STAGING_SLOTS] = [None, None];
+    let mut shards: HashMap<PathBuf, File> = HashMap::new();
     for (expert, binding) in parts.into_iter().enumerate() {
         if !matches!(binding.storage, TensorStorage::Dense { bias: None, .. })
             || binding.transforms.contains(&BindingTransform::Transpose)
@@ -125,21 +136,19 @@ fn bank(
             validate(tensor, &[output, input])?;
             let source = tensor.as_bf16().ok_or_else(|| Error::DTypeMismatch {
                 name: binding.source.clone(),
-                expected: "BF16",
+                expected: BF16_DTYPE,
             })?;
             stream.copy_device_range(source, 0..matrix, &mut bank, target)?;
             continue;
         }
         let catalog = catalog.ok_or_else(|| Error::MissingTensor(binding.source.clone()))?;
-        let staging = match &mut stagings[expert % 2] {
+        let staging = match &mut stagings[expert % STAGING_SLOTS] {
             Some(staging) => staging,
             empty => empty.insert(backend.inner.context.allocate_pinned::<bf16>(matrix)?),
         };
-        read_expert(catalog, binding, [output, input], staging)?;
+        read_expert(catalog, &mut shards, binding, [output, input], staging)?;
         stream.copy_to_device(staging, &mut bank.slice(target..target + matrix)?)?;
     }
-    // The stagings must outlive their copies.
-    stream.synchronize()?;
     Ok(bank)
 }
 
@@ -147,6 +156,7 @@ fn bank(
 /// into `staging`, waiting for the staging's previous copy first.
 fn read_expert(
     catalog: &TensorCatalog,
+    shards: &mut HashMap<PathBuf, File>,
     binding: &TensorBinding,
     shape: [usize; 2],
     staging: &mut PinnedBuffer<bf16>,
@@ -154,7 +164,13 @@ fn read_expert(
     let info = catalog
         .get(&binding.source)
         .ok_or_else(|| Error::MissingTensor(binding.source.clone()))?;
-    if info.dtype != TensorDType::Dense(DenseDType::Bf16) || info.shape != shape {
+    if info.dtype != TensorDType::Dense(DenseDType::Bf16) {
+        return Err(Error::DTypeMismatch {
+            name: binding.source.clone(),
+            expected: BF16_DTYPE,
+        });
+    }
+    if info.shape != shape {
         return Err(Error::InvalidQuantizedTensor {
             name: binding.source.clone(),
             expected: shape.to_vec(),
@@ -162,11 +178,15 @@ fn read_expert(
         });
     }
     let (offset, length) = (info.payload_start()?, info.payload_bytes()?);
-    let mut file = File::open(&info.file)?;
+    let file = match shards.entry(info.file.clone()) {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(entry) => entry.insert(File::open(&info.file)?),
+    };
     file.seek(SeekFrom::Start(offset))?;
     staging.with_bytes_mut(|bytes| {
         if bytes.len() == length {
-            file.read_exact(bytes).map_err(Error::from)
+            file.read_exact(bytes)?;
+            Ok(())
         } else {
             Err(Error::InvalidTensorSize {
                 name: binding.source.clone(),
@@ -175,6 +195,6 @@ fn read_expert(
             })
         }
     })??;
-    release_file_cache(&file, offset, length);
+    release_file_cache(file, offset, length);
     Ok(())
 }

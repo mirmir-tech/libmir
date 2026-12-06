@@ -97,7 +97,7 @@ impl Model {
         let mut session = self.session();
         let mut constraints =
             constraints::OutputConstraint::prepare(self, request, &prepared, settings)?;
-        let minimum = MinimumTokens::new(settings.min_tokens, &stop_token_ids, vocab_size)?;
+        let minimum = MinimumTokens::new(settings.min_tokens, &stop_token_ids, vocab_size);
         let sampling = request_sampling(self, settings, vocab_size, &mut sampler);
         let sampling = constraints::sampling(&mut constraints, sampling)?;
         let harmony_exit = reasoning_exit(request, descriptor, constraints.as_ref())?;
@@ -162,17 +162,20 @@ impl Model {
                 let sampling = cycle.sampling(sampling);
                 let sampling = constraints::sampling(&mut constraints, sampling)?;
                 let sampling = minimum.sampling(sampling, token_ids.len());
-                let bounds = draft_bounds(
-                    constraints.as_mut(),
-                    &cycle,
-                    &sampling,
-                    &stop_token_ids,
-                    &drafts,
-                    settings.max_tokens - token_ids.len(),
-                )?
                 // Draft masks follow the grammar alone, so nothing runs ahead
                 // while the minimum holds the stop tokens back.
-                .filter(|_| minimum.suppressed(token_ids.len()).is_empty());
+                let bounds = if minimum.suppressed(token_ids.len()).is_empty() {
+                    draft_bounds(
+                        constraints.as_mut(),
+                        &cycle,
+                        &sampling,
+                        &stop_token_ids,
+                        &drafts,
+                        settings.max_tokens - token_ids.len(),
+                    )?
+                } else {
+                    None
+                };
                 Some((started, session.start_decode(next, sampling, bounds)?))
             };
             if token_ids.len() == 1 {

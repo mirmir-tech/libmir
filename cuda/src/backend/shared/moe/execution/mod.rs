@@ -135,15 +135,18 @@ impl CudaAffineSharedExpertMoeExecution {
         }
         self.shared(input, scratch)?;
         if let Some(parallel) = &self.parallel {
-            parallel.output_ready.record(&parallel.stream)?;
-            if staged {
-                self.routed.execute_parallel_prepared(&self.weights, input, scratch)?;
-            } else {
-                self.routed.execute(&self.backend, &self.weights, input, scratch)?;
-            }
-        }
-        if let Some(parallel) = &self.parallel {
-            self.backend.inner.stream.wait(&parallel.output_ready)?;
+            let routed = match parallel.output_ready.record(&parallel.stream) {
+                Ok(()) if staged => {
+                    self.routed.execute_parallel_prepared(&self.weights, input, scratch)
+                },
+                Ok(()) => self.routed.execute(&self.backend, &self.weights, input, scratch),
+                Err(error) => Err(error.into()),
+            };
+            // Wait for `parallel.stream` before releasing the shared scratch
+            // lock, even when `routed` failed, so the next layer cannot race.
+            let waited = self.backend.inner.stream.wait(&parallel.output_ready);
+            routed?;
+            waited?;
         }
         let added = self.output_add.add(
             &self.backend.inner.stream,

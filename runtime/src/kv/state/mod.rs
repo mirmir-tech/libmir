@@ -1,3 +1,5 @@
+use std::mem;
+
 use foundation::model::ModelId;
 use uuid::Uuid;
 
@@ -89,12 +91,12 @@ impl KvSessionState {
     /// The cached blocks the last prefill allocation moved, which the
     /// backend copies before that prefill writes its blocks.
     pub fn take_block_moves(&mut self) -> Vec<BlockMove> {
-        std::mem::take(&mut self.block_moves)
+        mem::take(&mut self.block_moves)
     }
 
     /// Blocks freed across the cache since the last prefill allocation.
     pub fn take_freed_blocks(&mut self) -> Vec<BlockId> {
-        std::mem::take(&mut self.freed_blocks)
+        mem::take(&mut self.freed_blocks)
     }
 
     pub fn append_decode(

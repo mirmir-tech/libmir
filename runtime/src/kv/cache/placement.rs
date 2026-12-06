@@ -172,6 +172,7 @@ impl KvCache {
         if !self.free.remove(&id) {
             return Err(RuntimeError::KvCache("KV block is not free".into()));
         }
+        let _reclaimed = self.freed.remove(&id);
         self.resident = self.resident.max(id.0.saturating_add(1));
         self.block_mut(id)?.allocate();
         Ok(id)

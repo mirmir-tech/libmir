@@ -5,7 +5,12 @@ mod display;
 
 use std::fmt;
 
-use crate::{capability::Requirement, cuda::CudaDecoderRuntime, metal::MetalDecoderRuntime};
+use crate::{
+    capability::Requirement,
+    cuda::CudaDecoderRuntime,
+    lowering::linear::{KIMI_DELTA_HEAD_DIM_ALIGNMENT, KIMI_DELTA_MAX_HEAD_DIM},
+    metal::MetalDecoderRuntime,
+};
 
 pub type Result<T> = std::result::Result<T, ArchitectureError>;
 
@@ -154,7 +159,7 @@ impl fmt::Display for Unlowerable {
             } => {
                 write!(
                     formatter,
-                    "no Kimi Delta Attention kernel for {key_heads} key heads of {key_head_dim} and {value_heads} value heads of {value_head_dim}; it needs equal heads of one width, a multiple of 32 up to 256"
+                    "no Kimi Delta Attention kernel for {key_heads} key heads of {key_head_dim} and {value_heads} value heads of {value_head_dim}; it needs equal heads of one width, a multiple of {KIMI_DELTA_HEAD_DIM_ALIGNMENT} up to {KIMI_DELTA_MAX_HEAD_DIM}"
                 )
             },
             Self::GatedDeltaBesideLatent => {

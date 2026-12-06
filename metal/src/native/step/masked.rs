@@ -3,19 +3,19 @@
 //! tokens), so each session keeps the mask's device bias and reuses it while
 //! the mask stays the same; a grammar's changing masks rebuild it.
 
-use std::hash::{Hash, Hasher};
-
-use runtime::backend::{DeviceSampling, SamplingLogits};
+use runtime::backend::{DeviceSampling, SamplingLogits, TokenMask};
 
 use crate::{
     engine::{Array, Stream, TokenAllowlist},
     native::{error::Result, session::SessionState},
 };
 
-/// A token mask's device bias, kept by the mask's contents.
+/// A token mask's device bias, kept by the mask's exact contents and logit
+/// width.
 #[derive(Debug)]
 pub(in crate::native) struct MaskBias {
-    key: u64,
+    vocab: usize,
+    mask: TokenMask,
     bias: Array,
 }
 
@@ -27,6 +27,7 @@ pub(in crate::native) fn masked_logits(
     stream: &Stream,
 ) -> Result<Array> {
     let SamplingLogits::Masked { mask, .. } = sampling else {
+        state.mask_bias = None;
         return Ok(logits);
     };
     let vocab = logits
@@ -35,20 +36,19 @@ pub(in crate::native) fn masked_logits(
         .copied()
         .and_then(|last| usize::try_from(last).ok())
         .unwrap_or(0);
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (vocab, mask.vocab(), mask.words()).hash(&mut hasher);
-    let key = hasher.finish();
-    if state.mask_bias.as_ref().is_none_or(|kept| kept.key != key) {
-        let allowed = TokenAllowlist { words: mask.words(), vocab: mask.vocab() };
-        state.mask_bias = Some(MaskBias {
-            key,
-            bias: Array::token_mask_bias(allowed, vocab)?,
-        });
-    }
-    let Some(kept) = state.mask_bias.as_ref() else {
-        return Ok(logits);
+    let bias = match state.mask_bias.as_ref() {
+        Some(kept) if kept.vocab == vocab && kept.mask == *mask => &kept.bias,
+        _ => {
+            let allowed = TokenAllowlist { words: mask.words(), vocab: mask.vocab() };
+            let created = Box::new(MaskBias {
+                vocab,
+                mask: mask.clone(),
+                bias: Array::token_mask_bias(allowed, vocab)?,
+            });
+            &state.mask_bias.insert(created).bias
+        },
     };
-    Ok(logits.add(&kept.bias, stream)?)
+    Ok(logits.add(bias, stream)?)
 }
 
 /// The device policy sampling already-masked logits as the row's mask asks;

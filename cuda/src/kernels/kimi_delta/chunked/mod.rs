@@ -22,6 +22,9 @@ use symbols::{Gate, H, Initialize, KktInter, KktIntra, O, Solve, Uw};
 /// Tokens of one chunk.
 pub(super) const CHUNK: usize = 64;
 const CAPABILITY: (i32, i32) = (12, 1);
+const SUPPORTED_HEADS: usize = 32;
+const SUPPORTED_HEAD_DIM: usize = 128;
+const WARP_SIZE: u32 = 32;
 /// Dynamic shared memory of the kernels above the default 48 KiB.
 const UW_SHARED: u32 = 86_016;
 const H_SHARED: u32 = 98_304;
@@ -46,9 +49,9 @@ impl KimiDeltaChunked {
     pub const fn supports(compute_capability: (i32, i32), spec: KimiDeltaSpec) -> bool {
         compute_capability.0 == CAPABILITY.0
             && compute_capability.1 == CAPABILITY.1
-            && spec.heads == 32
-            && spec.key_dim == 128
-            && spec.value_dim == 128
+            && spec.heads == SUPPORTED_HEADS
+            && spec.key_dim == SUPPORTED_HEAD_DIM
+            && spec.value_dim == SUPPORTED_HEAD_DIM
     }
 
     pub fn compile(compiler: &Compiler, spec: KimiDeltaSpec) -> Result<Self> {
@@ -95,7 +98,7 @@ impl KimiDeltaChunked {
     fn config(grid: (usize, usize, usize), warps: u32, shared: u32) -> Result<LaunchConfig> {
         Ok(LaunchConfig {
             grid: (u32::try_from(grid.0)?, u32::try_from(grid.1)?, u32::try_from(grid.2)?),
-            block: (warps * 32, 1, 1),
+            block: (warps * WARP_SIZE, 1, 1),
             shared_memory_bytes: shared,
         })
     }

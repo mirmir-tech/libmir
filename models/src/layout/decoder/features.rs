@@ -57,7 +57,7 @@ pub enum RotaryEmbeddingLayout {
 }
 
 pub(super) fn linear_attention(value: &Value) -> Result<Option<LinearAttentionConfig>> {
-    if let Some(kimi) = value.get(KIMI_LINEAR_ATTENTION) {
+    if let Some(kimi) = value.get(KIMI_LINEAR_ATTENTION).filter(|v| !v.is_null()) {
         let heads = require_usize(kimi, &["num_heads"])?;
         let head_dim = require_usize(kimi, &["head_dim"])?;
         return Ok(Some(LinearAttentionConfig {

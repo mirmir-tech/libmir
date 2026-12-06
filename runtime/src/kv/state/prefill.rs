@@ -107,7 +107,7 @@ impl KvSessionState {
         let (allocated, moves) = cache
             .allocate_blocks_relocating(missing_blocks, self.table.blocks().last().copied())?;
         self.block_moves = moves;
-        self.freed_blocks = cache.take_freed();
+        self.freed_blocks.extend(cache.take_freed());
         for block in allocated.blocks().iter().copied() {
             self.table.push(block);
         }

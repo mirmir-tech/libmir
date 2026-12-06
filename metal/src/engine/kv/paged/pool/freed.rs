@@ -1,17 +1,26 @@
 //! Blocks the runtime freed. A sparse arena keeps their memory mapped until
 //! pressure asks for it back, so a block reused soon costs no remapping.
 
+use std::sync::{Arc, Mutex, MutexGuard};
+
 use runtime::kv::BlockId;
 
-use super::{PagedArenaPool, backing::Backing};
+use super::{Arena, PagedArenaPool, backing::Backing};
 use crate::engine::{Error, Result};
 
+const POOL_LOCK_POISONED: &str = "paged arena pool lock was poisoned";
+const ARENA_LOCK_POISONED: &str = "paged arena lock was poisoned";
+
+pub(super) fn lock_arena(arena: &Mutex<Arena>) -> Result<MutexGuard<'_, Arena>> {
+    arena.lock().map_err(|_| Error::InvalidModel(ARENA_LOCK_POISONED.into()))
+}
+
 impl PagedArenaPool {
-    fn arena_handles(&self) -> Result<Vec<std::sync::Arc<std::sync::Mutex<super::Arena>>>> {
+    pub(super) fn arena_handles(&self) -> Result<Vec<Arc<Mutex<Arena>>>> {
         Ok(self
             .arenas
             .lock()
-            .map_err(|_| Error::InvalidModel("paged arena pool lock was poisoned".into()))?
+            .map_err(|_| Error::InvalidModel(POOL_LOCK_POISONED.into()))?
             .values()
             .cloned()
             .collect())
@@ -24,9 +33,7 @@ impl PagedArenaPool {
         }
         let blocks = blocks.iter().map(|block| block.0).collect::<Vec<_>>();
         for arena in self.arena_handles()? {
-            let mut arena = arena
-                .lock()
-                .map_err(|_| Error::InvalidModel("paged arena lock was poisoned".into()))?;
+            let mut arena = lock_arena(&arena)?;
             if let Backing::Sparse(sparse) = &mut arena.backing {
                 sparse.note_freed(&blocks)?;
             }
@@ -37,9 +44,7 @@ impl PagedArenaPool {
     /// Whether a sparse arena still maps blocks the runtime freed.
     pub(crate) fn holds_freed(&self) -> Result<bool> {
         for arena in self.arena_handles()? {
-            let arena = arena
-                .lock()
-                .map_err(|_| Error::InvalidModel("paged arena lock was poisoned".into()))?;
+            let arena = lock_arena(&arena)?;
             if matches!(&arena.backing, Backing::Sparse(sparse) if sparse.has_freed()) {
                 return Ok(true);
             }
@@ -52,9 +57,7 @@ impl PagedArenaPool {
     pub(crate) fn release_freed(&self) -> Result<usize> {
         let mut released = 0;
         for arena in self.arena_handles()? {
-            let mut arena = arena
-                .lock()
-                .map_err(|_| Error::InvalidModel("paged arena lock was poisoned".into()))?;
+            let mut arena = lock_arena(&arena)?;
             if let Backing::Sparse(sparse) = &mut arena.backing {
                 released += sparse.release_freed()?;
             }

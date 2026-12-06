@@ -1,3 +1,4 @@
+use super::step::MaskBias;
 use crate::engine::{Array, DecoderCache};
 
 #[derive(Debug)]
@@ -9,7 +10,7 @@ pub(super) struct SessionState {
     /// Multi-token prediction rows and K/V of a speculating session.
     pub(super) speculation: Option<super::speculation::SpeculativeState>,
     /// The device bias of the token mask this session last sampled under.
-    pub(super) mask_bias: Option<super::step::MaskBias>,
+    pub(super) mask_bias: Option<Box<MaskBias>>,
 }
 
 impl SessionState {

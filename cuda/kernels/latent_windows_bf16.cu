@@ -23,9 +23,18 @@ extern "C" __global__ void libmir_cuda_latent_window_merge_bf16(
   if (first == 0u) {
     const float current = merged_lse[statistic];
     const float peak = fmaxf(current, incoming);
-    const float total = peak + logf(expf(current - peak) + expf(incoming - peak));
-    keep = expf(current - total);
-    take = expf(incoming - total);
+    float total = peak;
+    if (isfinite(peak)) {
+      total = peak + logf(expf(current - peak) + expf(incoming - peak));
+      keep = expf(current - total);
+      take = expf(incoming - total);
+    } else if (current == peak) {
+      keep = 1.0f;
+      take = 0.0f;
+    } else {
+      keep = 0.0f;
+      take = 1.0f;
+    }
     __syncthreads();
     if (threadIdx.x == 0u) merged_lse[statistic] = total;
   } else if (threadIdx.x == 0u) {

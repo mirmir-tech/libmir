@@ -5,7 +5,7 @@
 //! every key of them; the last window holds the queries and the keys before
 //! them, under the causal mask.
 
-use std::ops::Range;
+use std::{iter::once, ops::Range};
 
 use mircuda::{
     CompileOptions, Compiler, DeviceBuffer, LaunchConfig, Stream, TypedKernel, bf16, cuda_export,
@@ -20,9 +20,19 @@ use crate::{
     Error, Result,
     kernels::{
         geometry::{narrow, product},
-        mla::{LatentAttention, LatentAttentionInputs, LatentAttentionLayer, LatentCacheView},
+        mla::{
+            LatentAttention, LatentAttentionInputs, LatentAttentionLayer, LatentAttentionWorkspace,
+            LatentCacheView,
+        },
     },
 };
+
+const STARTS_THREADS: u32 = 32;
+const MERGE_WARP_ALIGNMENT: usize = 32;
+const MERGE_MAX_THREADS: usize = 256;
+const QUERY_STARTS_RANGE: Range<usize> = 0..2;
+const CONTEXTS_RANGE: Range<usize> = 2..3;
+const CONTEXT_STARTS_RANGE: Range<usize> = 3..5;
 
 cuda_export!(
     pub(super) WindowMergeKernel = "libmir_cuda_latent_window_merge_bf16"(
@@ -74,7 +84,7 @@ enum WindowMask {
 impl LatentContextWindows {
     fn masked(&self) -> impl Iterator<Item = (Range<usize>, WindowMask)> + '_ {
         let earlier = self.earlier.iter().map(|keys| (keys.clone(), WindowMask::Unmasked));
-        earlier.chain(std::iter::once((self.last.clone(), WindowMask::Causal)))
+        earlier.chain(once((self.last.clone(), WindowMask::Causal)))
     }
 }
 
@@ -132,10 +142,7 @@ impl LatentAttention {
         cache: LatentCacheView<'_>,
         inputs: LatentAttentionInputs<'_>,
         row: LatentExpandedRow,
-        (workspace, buffers): (
-            &mut super::super::LatentAttentionWorkspace,
-            &mut LatentExpansionBuffers,
-        ),
+        (workspace, buffers): (&mut LatentAttentionWorkspace, &mut LatentExpansionBuffers),
         output: &mut DeviceBuffer<bf16>,
     ) -> Result<()> {
         let spec = self.spec;
@@ -144,17 +151,20 @@ impl LatentAttention {
             .ok_or(Error::InvalidPagedKv("latent context windows do not fit the expansion"))?;
         let tokens = row.tokens;
         self.check_expanded(tokens, &inputs, output)?;
+        let head_dim = expansion.head_dim;
+        let token_heads = product(tokens, spec.heads)?;
+        let elements = product(token_heads, head_dim)?;
+        let values = product(token_heads, spec.value_dim)?;
+        buffers.check_window_capacity(token_heads, elements, values)?;
         let LatentCacheView { pages, block_tables, table_stride } = cache;
         self.prepare_rows(stream, tokens, layer, pages, &inputs, workspace)?;
-        let head_dim = expansion.head_dim;
         self.expanded_queries(stream, head_dim, layer, &inputs, tokens, (workspace, buffers))?;
-        let elements = product(tokens * spec.heads, head_dim)?;
         let queries = buffers.queries.slice(0..elements)?;
         for (index, (window, mask)) in windows.masked().enumerate() {
             let keys = window.len();
             let config = LaunchConfig {
                 grid: (1, 1, 1),
-                block: (32, 1, 1),
+                block: (STARTS_THREADS, 1, 1),
                 shared_memory_bytes: 0,
             };
             self.expanded.starts.launch(
@@ -163,11 +173,15 @@ impl LatentAttention {
                 (&mut buffers.starts, narrow(tokens)?, narrow(keys)?),
             )?;
             let [query_starts, contexts, context_starts] = [
-                buffers.starts.slice(0..2)?,
-                buffers.starts.slice(2..3)?,
-                buffers.starts.slice(3..5)?,
+                buffers.starts.slice(QUERY_STARTS_RANGE)?,
+                buffers.starts.slice(CONTEXTS_RANGE)?,
+                buffers.starts.slice(CONTEXT_STARTS_RANGE)?,
             ];
             let first_block = window.start / spec.block_size;
+            let needed_blocks = keys.div_ceil(spec.block_size);
+            if first_block.saturating_add(needed_blocks) > block_tables.len() {
+                return Err(Error::InvalidPagedKv("latent window exceeds block table"));
+            }
             let tables = block_tables.slice(first_block..block_tables.len())?;
             let extent = ExpandedExtent::of([keys]);
             let paging = (&*pages, &tables, table_stride);
@@ -194,8 +208,16 @@ impl LatentAttention {
             expansion.window_kernels.merge.launch(
                 stream,
                 LaunchConfig {
-                    grid: (narrow(tokens * spec.heads)?, 1, 1),
-                    block: (narrow(spec.value_dim.next_multiple_of(32).min(256))?, 1, 1),
+                    grid: (narrow(token_heads)?, 1, 1),
+                    block: (
+                        narrow(
+                            spec.value_dim
+                                .next_multiple_of(MERGE_WARP_ALIGNMENT)
+                                .min(MERGE_MAX_THREADS),
+                        )?,
+                        1,
+                        1,
+                    ),
                     shared_memory_bytes: 0,
                 },
                 (
@@ -211,7 +233,6 @@ impl LatentAttention {
                 ),
             )?;
         }
-        let values = product(tokens, spec.heads * spec.value_dim)?;
         Ok(expansion.window_kernels.finish.launch(
             stream,
             linear(values)?,

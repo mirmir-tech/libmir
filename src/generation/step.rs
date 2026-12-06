@@ -6,7 +6,7 @@ use std::time::Instant;
 use runtime::{metrics::GenerationMetricsRecorder, sampling::Sampler};
 
 use super::cycle::CycleRecovery;
-use crate::Result;
+use crate::{Result, Session, session::PendingSessionDecode};
 
 /// The state a finished decode step updates.
 pub(super) struct Step<'a> {
@@ -22,8 +22,8 @@ impl Step<'_> {
     /// and the drafts reported for the next step.
     pub(super) fn receive(
         self,
-        session: &mut crate::Session,
-        (started, pending): (Instant, crate::session::PendingSessionDecode),
+        session: &mut Session,
+        (started, pending): (Instant, PendingSessionDecode),
         history: Option<&[u32]>,
     ) -> Result<(Vec<u32>, Vec<u32>)> {
         let output = session.finish_decode(pending)?;

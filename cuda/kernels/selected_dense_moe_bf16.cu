@@ -646,10 +646,9 @@ extern "C" __global__ void libmir_cuda_selected_dense_route_finalize_bf16(
   float total = 0.0f;
   for (unsigned int slot = 0u; slot < selected_count; ++slot) {
     const unsigned int row = rows[first + slot];
-    const float value = row == 0xffffffffu
-        ? 0.0f
-        : dense_bf16_to_float(
-              input[static_cast<unsigned long long>(row) * features + column]);
+    if (row == 0xffffffffu) continue;
+    const float value = dense_bf16_to_float(
+        input[static_cast<unsigned long long>(row) * features + column]);
     total += __fmul_rn(value, dense_bf16_to_float(routing[first + slot]));
   }
   output[static_cast<unsigned long long>(token) * features + column] =

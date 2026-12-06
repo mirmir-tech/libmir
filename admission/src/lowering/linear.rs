@@ -3,16 +3,21 @@
 //! attention layers (Kimi Linear), each only where its runtime loads it, and
 //! Kimi Delta Attention only in the geometry its kernels take.
 
+use std::result::Result as StdResult;
+
 use models::semantic::{DecoderLayerSpec, LinearAttentionKindSpec, LinearAttentionSpec, MixerSpec};
 
 use crate::{ArchitectureError, Result, Unlowerable};
 
+/// Lanes per SIMD group: each backend's Kimi Delta kernel spreads a key row
+/// over one SIMD group, so head width must be a multiple of this alignment.
+pub const KIMI_DELTA_HEAD_DIM_ALIGNMENT: usize = 32;
 /// The widest key channel row a delta kernel lane set holds: eight slots of
-/// 32 lanes (each backend's kernel spreads a row over one SIMD group).
-const KIMI_DELTA_MAX_HEAD_DIM: usize = 256;
+/// 32 lanes.
+pub const KIMI_DELTA_MAX_HEAD_DIM: usize = 256;
 
 /// Refuses a Kimi Delta Attention layer the kernels cannot run.
-pub fn kimi_delta_kernel(spec: &LinearAttentionSpec) -> std::result::Result<(), Unlowerable> {
+pub fn kimi_delta_kernel(spec: &LinearAttentionSpec) -> StdResult<(), Unlowerable> {
     let LinearAttentionKindSpec::KimiDelta { .. } = spec.kind else {
         return Ok(());
     };
@@ -20,7 +25,7 @@ pub fn kimi_delta_kernel(spec: &LinearAttentionSpec) -> std::result::Result<(), 
     let supported = spec.key_heads == spec.value_heads
         && spec.key_head_dim == spec.value_head_dim
         && dim > 0
-        && dim.is_multiple_of(32)
+        && dim.is_multiple_of(KIMI_DELTA_HEAD_DIM_ALIGNMENT)
         && dim <= KIMI_DELTA_MAX_HEAD_DIM;
     if supported {
         Ok(())

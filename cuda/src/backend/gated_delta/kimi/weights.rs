@@ -182,6 +182,8 @@ fn bf16_vector(tensor: &CudaTensor, elements: usize) -> Result<DeviceBuffer<bf16
 
 /// A gate constant as FP32 on the device, whether stored as FP32 or BF16
 /// (`A_log` may be `[1, 1, heads, 1]`).
+const BF16_OR_F32_DTYPE: &str = "BF16 or F32";
+
 fn f32_vector(
     backend: &CudaBackend,
     tensor: &CudaTensor,
@@ -192,16 +194,27 @@ fn f32_vector(
         expected: vec![elements],
         actual: tensor.shape().to_vec(),
     };
-    if tensor.shape().iter().product::<usize>() != elements {
+    let shape_elements = tensor
+        .shape()
+        .iter()
+        .try_fold(1_usize, |acc, &dim| acc.checked_mul(dim))
+        .ok_or_else(mismatch)?;
+    if shape_elements != elements {
         return Err(mismatch());
     }
     if let Some(buffer) = tensor.as_f32() {
+        if buffer.len() != elements {
+            return Err(mismatch());
+        }
         return Ok(buffer.clone());
     }
     let device = tensor.as_bf16().ok_or_else(|| Error::DTypeMismatch {
         name: tensor.name().into(),
-        expected: "BF16 or F32",
+        expected: BF16_OR_F32_DTYPE,
     })?;
+    if device.len() != elements {
+        return Err(mismatch());
+    }
     let stream = &backend.inner.stream;
     let mut host = backend.inner.context.allocate_pinned::<bf16>(elements)?;
     stream.copy_to_host(device, &mut host)?;

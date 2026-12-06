@@ -85,6 +85,9 @@ fn compare(actual: &[f32], expected: &[f32]) -> (f32, f32) {
 
 fn run(counts: &[usize]) -> Result<()> {
     let runtime = Runtime::new()?;
+    if !KimiDeltaChunked::supports(runtime.context.device_info()?.compute_capability, SPEC) {
+        return Ok(());
+    }
     let kernels = KimiDeltaKernels::compile(&runtime.compiler, SPEC)?;
     let chunked = KimiDeltaChunked::compile(&runtime.compiler, SPEC)?;
     let mut scratch = KimiDeltaChunkedScratch::new(

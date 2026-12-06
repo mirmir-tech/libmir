@@ -11,7 +11,9 @@ use crate::{
     capability::Operations,
     decoder::{DecoderFeatures, Feature, lower_features},
     lowering::{
-        Activation, FeedForwardLowering, LatentGeometry, MixerLowering, lower_feed_forward,
+        Activation, FeedForwardLowering, LatentGeometry, MixerLowering,
+        linear::{kimi_delta_kernel, linear_neighbours},
+        lower_feed_forward,
     },
 };
 
@@ -52,8 +54,8 @@ impl CudaDecoderPlan {
     /// Lowers every layer; `declared_attention_scale` is the configuration's.
     pub fn lower(spec: &SemanticModelSpec, declared_attention_scale: Option<f64>) -> Result<Self> {
         let decoder = &spec.decoder;
+        linear_neighbours(&decoder.layers)?;
         let layers = decoder.layers.iter().map(lower_layer).collect::<Result<Vec<_>>>()?;
-        crate::lowering::linear::linear_neighbours(&decoder.layers)?;
         let repeated = RepeatedLayer::of(spec, &layers).map(Box::new);
         let mut features = lower_features(spec, declared_attention_scale)?;
         if repeated.is_none() {
@@ -107,7 +109,7 @@ fn lower_layer(layer: &DecoderLayerSpec) -> Result<CudaLayer> {
         latent_kernel(geometry).map_err(refuse)?;
     }
     if let MixerSpec::LinearAttention(linear) = &layer.mixer {
-        crate::lowering::linear::kimi_delta_kernel(linear).map_err(refuse)?;
+        kimi_delta_kernel(linear).map_err(refuse)?;
     }
     if let MixerSpec::LatentAttention(latent) = &layer.mixer {
         // The latent kernels rotate the key part other than by Llama 3's

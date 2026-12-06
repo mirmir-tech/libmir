@@ -2,7 +2,7 @@
 //! several neighbouring blocks of one head, so it returns only once every
 //! block in it is free or was never written.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, mem};
 
 use mirtal::memory::SparseBuffer;
 
@@ -58,9 +58,11 @@ impl SparsePages {
         for (buffer, tiles) in self.buffers.iter_mut().zip(releases) {
             buffer.release(&tiles)?;
         }
-        for block in std::mem::take(&mut self.freed) {
-            self.committed[block] = false;
-            self.committed_blocks -= 1;
+        for block in mem::take(&mut self.freed) {
+            if self.committed[block] {
+                self.committed[block] = false;
+                self.committed_blocks -= 1;
+            }
         }
         let after: usize = self.buffers.iter().map(SparseBuffer::mapped_bytes).sum();
         Ok(before.saturating_sub(after))

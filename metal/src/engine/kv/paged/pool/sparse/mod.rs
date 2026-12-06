@@ -5,19 +5,22 @@
 //! `[head, block]` for every head, so mapping a run of blocks maps one range
 //! of tiles per head.
 
-use std::ops::Range;
+use std::{collections::BTreeSet, ops::Range, result::Result as StdResult};
 
-use mirtal::memory::SparseBuffer;
+use mirtal::{DType, Result as MirtalResult, memory::SparseBuffer};
 
 mod release;
 
 use super::{ArenaKey, ArenaPages};
 use crate::engine::{Array, Error, Result, Stream};
 
+const SPARSE_PAGE_ARRAY_LABEL: &str = "sparse page array";
+
 /// The sparse buffers under an arena's page arrays, in [`ArenaPages::arrays`]
 /// order, and which blocks have memory.
 #[derive(Debug)]
 pub(in crate::engine::kv::paged) struct SparsePages {
+    layer: usize,
     buffers: Vec<SparseBuffer>,
     /// Bytes one block of one head takes in each buffer.
     block_bytes: Vec<usize>,
@@ -26,7 +29,7 @@ pub(in crate::engine::kv::paged) struct SparsePages {
     committed: Vec<bool>,
     committed_blocks: usize,
     /// Mapped blocks the runtime has freed since, whose tiles can return.
-    freed: std::collections::BTreeSet<usize>,
+    freed: BTreeSet<usize>,
 }
 
 impl SparsePages {
@@ -44,48 +47,43 @@ impl SparsePages {
         let mut specs = vec![(pages.clone(), key.dtype), (pages, key.dtype)];
         if key.format.quantized() {
             let scales = vec![key.kv_heads, capacity, key.page_size];
-            specs.extend([
-                (scales.clone(), mirtal::DType::Float32),
-                (scales, mirtal::DType::Float32),
-            ]);
+            specs.extend([(scales.clone(), DType::Float32), (scales, DType::Float32)]);
         }
         let mut buffers = Vec::with_capacity(specs.len());
         let mut arrays = Vec::with_capacity(specs.len());
         let mut block_bytes = Vec::with_capacity(specs.len());
         for (shape, dtype) in specs {
             // One block of one head: every dimension after the block's.
-            let bytes = shape[2..].iter().product::<usize>() * usize::try_from(dtype.size())?;
-            let buffer = SparseBuffer::new(key.kv_heads * capacity * bytes)?;
-            let shape = shape
-                .into_iter()
-                .map(i32::try_from)
-                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let elements = shape[2..]
+                .iter()
+                .try_fold(1_usize, |acc, &dim| acc.checked_mul(dim))
+                .ok_or_else(|| Error::InvalidModel("sparse page shape overflow".into()))?;
+            let bytes = elements
+                .checked_mul(usize::try_from(dtype.size())?)
+                .ok_or_else(|| Error::InvalidModel("sparse block byte size overflow".into()))?;
+            let total_bytes = key
+                .kv_heads
+                .checked_mul(capacity)
+                .and_then(|rows| rows.checked_mul(bytes))
+                .ok_or_else(|| Error::InvalidModel("sparse buffer byte size overflow".into()))?;
+            let buffer = SparseBuffer::new(total_bytes)?;
+            let shape = shape.into_iter().map(i32::try_from).collect::<StdResult<Vec<_>, _>>()?;
             arrays.push(Array::from_native(buffer.array(&shape, dtype)?)?);
             buffers.push(buffer);
             block_bytes.push(bytes);
         }
-        let mut arrays = arrays.into_iter();
-        let mut next = || arrays.next().ok_or(Error::NullHandle("sparse page array"));
-        let pages = if key.format.quantized() {
-            ArenaPages::Quantized {
-                keys: next()?,
-                values: next()?,
-                key_scales: next()?,
-                value_scales: next()?,
-            }
-        } else {
-            ArenaPages::Native { keys: next()?, values: next()? }
-        };
+        let pages = unpack_pages(key.format.quantized(), arrays)?;
         Ok((
             pages,
             Self {
+                layer: key.layer,
                 buffers,
                 block_bytes,
                 kv_heads: key.kv_heads,
                 capacity,
                 committed: vec![false; capacity],
                 committed_blocks: 0,
-                freed: std::collections::BTreeSet::new(),
+                freed: BTreeSet::new(),
             },
         ))
     }
@@ -104,25 +102,28 @@ impl SparsePages {
         blocks: &[u32],
         stream: &Stream,
     ) -> Result<bool> {
+        let mut validated = Vec::with_capacity(blocks.len());
         let mut fresh = Vec::new();
         for &block in blocks {
-            let block = usize::try_from(block)?;
-            let _reused = self.freed.remove(&block);
-            let slot = self.committed.get_mut(block).ok_or(Error::KvBlockOutOfRange {
-                layer: 0,
-                block: u32::try_from(block)?,
+            let block_index = usize::try_from(block)?;
+            let committed = *self.committed.get(block_index).ok_or(Error::KvBlockOutOfRange {
+                layer: self.layer,
+                block,
                 capacity: self.capacity,
             })?;
-            if !*slot {
-                *slot = true;
-                fresh.push(block);
+            validated.push(block_index);
+            if !committed {
+                fresh.push(block_index);
             }
         }
+        fresh.sort_unstable();
+        fresh.dedup();
         if fresh.is_empty() {
+            for block in validated {
+                let _reused = self.freed.remove(&block);
+            }
             return Ok(false);
         }
-        self.committed_blocks += fresh.len();
-        fresh.sort_unstable();
         let runs = runs(fresh.iter().copied());
         for (buffer, &bytes) in self.buffers.iter_mut().zip(&self.block_bytes) {
             let tile = buffer.tile_bytes();
@@ -141,8 +142,16 @@ impl SparsePages {
             .iter()
             .zip(pages.arrays())
             .map(|(buffer, array)| buffer.ready(array.native(), stream.native()))
-            .collect::<mirtal::Result<Vec<_>>>()?;
-        *pages = rebuild(pages, ready)?;
+            .collect::<MirtalResult<Vec<_>>>()?;
+        let wrapped = ready.into_iter().map(Array::from_native).collect::<Result<Vec<_>>>()?;
+        *pages = unpack_pages(matches!(pages, ArenaPages::Quantized { .. }), wrapped)?;
+        for block in validated {
+            let _reused = self.freed.remove(&block);
+        }
+        for block in &fresh {
+            self.committed[*block] = true;
+        }
+        self.committed_blocks += fresh.len();
         Ok(true)
     }
 }
@@ -159,17 +168,18 @@ fn runs(blocks: impl IntoIterator<Item = usize>) -> Vec<Range<usize>> {
     runs
 }
 
-fn rebuild(pages: &ArenaPages, arrays: Vec<mirtal::Array>) -> Result<ArenaPages> {
-    let mut arrays = arrays.into_iter().map(Array::from_native);
-    let mut next = || arrays.next().ok_or(Error::NullHandle("sparse page array"))?;
-    Ok(match pages {
-        ArenaPages::Native { .. } => ArenaPages::Native { keys: next()?, values: next()? },
-        ArenaPages::Quantized { .. } => ArenaPages::Quantized {
+fn unpack_pages(quantized: bool, arrays: Vec<Array>) -> Result<ArenaPages> {
+    let mut arrays = arrays.into_iter();
+    let mut next = || arrays.next().ok_or(Error::NullHandle(SPARSE_PAGE_ARRAY_LABEL));
+    Ok(if quantized {
+        ArenaPages::Quantized {
             keys: next()?,
             values: next()?,
             key_scales: next()?,
             value_scales: next()?,
-        },
+        }
+    } else {
+        ArenaPages::Native { keys: next()?, values: next()? }
     })
 }
 

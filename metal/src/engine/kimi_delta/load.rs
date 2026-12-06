@@ -29,10 +29,13 @@ impl KimiDeltaLayer {
             stream,
         )?;
         let a_log = tensors.get(&bindings.decay_log.source)?.reshape(&[heads], stream)?;
+        // RMSNorm epsilon is a small positive constant (~1e-6); f32 precision suffices.
+        #[allow(clippy::cast_possible_truncation)]
+        let rms_norm_eps = rms_norm_eps as f32;
         Ok(Self {
             heads,
             head_dim: i32::try_from(spec.value_head_dim)?,
-            rms_norm_eps: rms_norm_eps.to_string().parse()?,
+            rms_norm_eps,
             query: BoundLinear::load(tensors, bindings.query, stream)?,
             key: BoundLinear::load(tensors, bindings.key, stream)?,
             value: BoundLinear::load(tensors, bindings.value, stream)?,
@@ -58,12 +61,17 @@ fn convolution(
     spec: &LinearAttentionSpec,
     stream: &Stream,
 ) -> Result<Array> {
-    let channels = i32::try_from(spec.value_heads * spec.value_head_dim)?;
+    let channels = spec.value_heads.checked_mul(spec.value_head_dim).ok_or_else(|| {
+        Error::InvalidModel("Kimi Delta convolution channel count overflow".into())
+    })?;
+    let channels = i32::try_from(channels)?;
     let kernel = i32::try_from(spec.convolution_kernel_size)?;
     let weight = tensors.get(source)?;
     match weight.shape()?.as_slice() {
-        [_, 1, taps] if *taps == kernel => weight.reshape(&[channels, kernel, 1], stream),
-        [_, taps, 1] if *taps == kernel => Ok(weight),
+        [actual, 1, taps] if *actual == channels && *taps == kernel => {
+            weight.reshape(&[channels, kernel, 1], stream)
+        },
+        [actual, taps, 1] if *actual == channels && *taps == kernel => Ok(weight),
         _ => Err(Error::InvalidModel(format!(
             "{source} is not a [{channels}, {kernel}] convolution"
         ))),

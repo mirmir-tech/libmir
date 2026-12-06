@@ -146,6 +146,7 @@ impl SelectedDenseMoe {
         let spec = self.spec();
         let routes = product(spec.tokens, spec.selected_count)?;
         require("dense compact projected", product(routes, spec.input_features)?, input.len())?;
+        require("dense compact rows", routes, dispatch.rows.len())?;
         require("dense compact routing", routes, launch.routing.len())?;
         require(
             "dense compact output",

@@ -6,7 +6,7 @@ use runtime::backend::{
     CandidateLogitsTrace, DeviceSampling, LogitsTrace, SamplingLogits, TokenMask,
 };
 
-use crate::Result;
+pub(super) const WORD_BITS: usize = u32::BITS as usize;
 
 /// The stop tokens a request suppresses until it has generated its minimum.
 pub(super) struct MinimumTokens {
@@ -17,23 +17,26 @@ pub(super) struct MinimumTokens {
 }
 
 impl MinimumTokens {
-    pub(super) fn new(minimum: usize, stop: &[u32], vocab: usize) -> Result<Self> {
+    pub(super) fn new(minimum: usize, stop: &[u32], vocab: usize) -> Self {
         let stop: Vec<u32> =
             stop.iter().copied().filter(|&token| (token as usize) < vocab).collect();
         if minimum == 0 || stop.is_empty() || vocab == 0 {
-            return Ok(Self {
+            return Self {
                 minimum: 0,
                 stop: Vec::new(),
                 allowed: None,
-            });
+            };
         }
-        let mut words = vec![u32::MAX; vocab.div_ceil(32)];
+        let mut words = vec![u32::MAX; vocab.div_ceil(WORD_BITS)];
         clear(&mut words, &stop);
-        Ok(Self {
-            minimum,
-            stop,
-            allowed: Some(TokenMask::new(words, vocab)?),
-        })
+        let Ok(mask) = TokenMask::new(words, vocab) else {
+            return Self {
+                minimum: 0,
+                stop: Vec::new(),
+                allowed: None,
+            };
+        };
+        Self { minimum, stop, allowed: Some(mask) }
     }
 
     /// The stop tokens the token after `generated` ones may not be.
@@ -67,7 +70,13 @@ impl MinimumTokens {
                 let mask = TokenMask::new(words, mask.vocab()).unwrap_or(mask);
                 return SamplingLogits::Masked { mask, sampling };
             },
-            SamplingLogits::Full | SamplingLogits::TopK { .. } => return policy,
+            SamplingLogits::TopK { k, vocab_size } => {
+                return SamplingLogits::TopK {
+                    k: k.saturating_add(self.stop.len()).min(vocab_size),
+                    vocab_size,
+                };
+            },
+            SamplingLogits::Full => return policy,
         };
         SamplingLogits::Masked { mask: allowed.clone(), sampling }
     }
@@ -76,8 +85,8 @@ impl MinimumTokens {
 fn clear(words: &mut [u32], tokens: &[u32]) {
     for &token in tokens {
         let token = token as usize;
-        if let Some(word) = words.get_mut(token / 32) {
-            *word &= !(1 << (token % 32));
+        if let Some(word) = words.get_mut(token / WORD_BITS) {
+            *word &= !(1 << (token % WORD_BITS));
         }
     }
 }
@@ -90,6 +99,13 @@ pub(super) fn suppress_logits(logits: &LogitsTrace, suppressed: &[u32]) -> Optio
     }
     let mut masked = logits.clone();
     for row in masked.values.chunks_mut(vocab) {
+        let has_remaining = row.iter().enumerate().any(|(index, value)| {
+            value.is_finite()
+                && u32::try_from(index).is_ok_and(|token| !suppressed.contains(&token))
+        });
+        if !has_remaining {
+            continue;
+        }
         for &token in suppressed {
             if let Some(value) = row.get_mut(token as usize) {
                 *value = f32::NEG_INFINITY;

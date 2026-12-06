@@ -1,3 +1,5 @@
+use std::f32::consts::LOG2_E;
+
 use mircuda::{DeviceBuffer, Stream, bf16};
 
 use super::{CHUNK, H_SHARED, KimiDeltaChunked, KimiDeltaChunkedScratch, UW_SHARED};
@@ -8,19 +10,30 @@ use crate::{
 
 const NO_SCRATCH: u64 = 0;
 /// `exp` of the natural-log decay as the kernels' `exp2`.
-const RCP_LN2: f32 = std::f32::consts::LOG2_E;
+const RCP_LN2: f32 = LOG2_E;
 /// Queries arrive scaled.
 const SCALE: f32 = 1.0;
 /// `softplus(x) = log(1 + exp(x))`, linear above the threshold.
 const SOFTPLUS_BETA: f32 = 1.0;
 const SOFTPLUS_THRESHOLD: f32 = 20.0;
+const GATE_LOWER_BOUND: f32 = 0.0;
 /// Key channels of one gate program.
 const GATE_CHANNELS: usize = 32;
 /// Value columns of one state program and of one output program.
 const H_COLUMNS: usize = 64;
 const O_COLUMNS: usize = 128;
 /// Square sub-blocks of a chunk in the key-key products.
-const SUB_BLOCKS: usize = CHUNK / 16;
+const SUB_BLOCK_SIZE: usize = 16;
+const SUB_BLOCKS: usize = CHUNK / SUB_BLOCK_SIZE;
+const INITIALIZE_THREADS: usize = 256;
+const WARPS_2: u32 = 2;
+const WARPS_4: u32 = 4;
+const WARPS_8: u32 = 8;
+const GATE_SHARED: u32 = 24_576;
+const O_SHARED: u32 = 24_576;
+const KKT_INTER_SHARED: u32 = 33_280;
+const KKT_INTRA_SHARED: u32 = 64;
+const SOLVE_SHARED: u32 = 10_240;
 
 /// One sequence's per-token inputs, `[tokens, heads, dim]`, and the layer's
 /// decay constants.
@@ -58,7 +71,7 @@ impl KimiDeltaChunked {
         let count = narrow(tokens)?;
         self.uw.launch(
             stream,
-            Self::config((chunks, heads, 1), 4, UW_SHARED)?,
+            Self::config((chunks, heads, 1), WARPS_4, UW_SHARED)?,
             (
                 inputs.key,
                 &mut scratch.decayed_key,
@@ -78,7 +91,7 @@ impl KimiDeltaChunked {
         let initial_state = state.clone();
         self.h.launch(
             stream,
-            Self::config((self.spec.value_dim / H_COLUMNS, heads, 1), 4, H_SHARED)?,
+            Self::config((self.spec.value_dim / H_COLUMNS, heads, 1), WARPS_4, H_SHARED)?,
             (
                 &scratch.decayed_key,
                 &scratch.u,
@@ -97,7 +110,7 @@ impl KimiDeltaChunked {
         )?;
         Ok(self.o.launch(
             stream,
-            Self::config((self.spec.value_dim / O_COLUMNS, chunks, heads), 4, 24_576)?,
+            Self::config((self.spec.value_dim / O_COLUMNS, chunks, heads), WARPS_4, O_SHARED)?,
             (
                 inputs.query,
                 &scratch.value,
@@ -131,7 +144,7 @@ impl KimiDeltaChunked {
         let entries = product(product(tokens, heads)?, CHUNK)?;
         self.initialize.launch(
             stream,
-            Self::config((entries.div_ceil(256), 1, 1), 8, 0)?,
+            Self::config((entries.div_ceil(INITIALIZE_THREADS), 1, 1), WARPS_8, 0)?,
             (
                 &mut scratch.key_key,
                 &mut scratch.query_key,
@@ -141,7 +154,7 @@ impl KimiDeltaChunked {
         )?;
         self.gate.launch(
             stream,
-            Self::config((self.spec.key_dim / GATE_CHANNELS, chunks, heads), 4, 24_576)?,
+            Self::config((self.spec.key_dim / GATE_CHANNELS, chunks, heads), WARPS_4, GATE_SHARED)?,
             (
                 inputs.decay_projection,
                 inputs.a_log,
@@ -150,7 +163,7 @@ impl KimiDeltaChunked {
                 &lengths,
                 indices,
                 RCP_LN2,
-                0.0,
+                GATE_LOWER_BOUND,
                 SOFTPLUS_BETA,
                 SOFTPLUS_THRESHOLD,
                 count,
@@ -181,11 +194,16 @@ impl KimiDeltaChunked {
                 )?
             };
         }
-        products!(self.kkt_inter, (chunks, SUB_BLOCKS * SUB_BLOCKS, heads), 2, 33_280);
-        products!(self.kkt_intra, (chunks, SUB_BLOCKS, heads), 8, 64);
+        products!(
+            self.kkt_inter,
+            (chunks, SUB_BLOCKS * SUB_BLOCKS, heads),
+            WARPS_2,
+            KKT_INTER_SHARED
+        );
+        products!(self.kkt_intra, (chunks, SUB_BLOCKS, heads), WARPS_8, KKT_INTRA_SHARED);
         self.solve.launch(
             stream,
-            Self::config((chunks, heads, 1), 2, 10_240)?,
+            Self::config((chunks, heads, 1), WARPS_2, SOLVE_SHARED)?,
             (
                 &scratch.key_key,
                 &mut scratch.inverse,

@@ -1,13 +1,14 @@
 use mircuda::{Context, DeviceBuffer, DeviceElement, MemoryPool, Stream, bf16};
 
 use super::{CHUNK, KimiDeltaChunked};
-
-/// Entries between consecutive `[0, n]` pairs of the length table.
-pub(super) const LENGTH_STRIDE: usize = 4;
 use crate::{
-    Result,
+    Error, Result,
     kernels::{KimiDeltaSpec, geometry::product},
 };
+
+/// Entries between consecutive `[0, n]` pairs of the length table.
+const LENGTH_STRIDE: usize = 4;
+const PAIR_WIDTH: usize = 2;
 
 /// Intermediates of chunked KDA for sequences of up to `capacity` tokens,
 /// and the index tables the kernels read in place of per-call uploads.
@@ -48,6 +49,9 @@ impl KimiDeltaChunkedScratch {
         capacity: usize,
     ) -> Result<Self> {
         KimiDeltaChunked::validate(spec)?;
+        if capacity == 0 {
+            return Err(Error::InvalidDecoderKernel("chunked Kimi Delta scratch requires tokens"));
+        }
         let tokens_heads = product(capacity, spec.heads)?;
         let matrix = product(tokens_heads, CHUNK)?;
         let keys = product(tokens_heads, spec.key_dim)?;
@@ -58,7 +62,7 @@ impl KimiDeltaChunkedScratch {
         for length in 0..=capacity {
             lengths.extend([0, i32::try_from(length)?, 0, 0]);
         }
-        let mut indices = Vec::with_capacity(product(chunks, 2)?);
+        let mut indices = Vec::with_capacity(product(chunks, PAIR_WIDTH)?);
         for chunk in 0..chunks {
             indices.extend([0, i32::try_from(chunk)?]);
         }
@@ -82,7 +86,7 @@ impl KimiDeltaChunkedScratch {
     /// One sequence's `cu_seqlens`, `[0, tokens]`.
     pub(super) fn lengths(&self, tokens: usize) -> Result<DeviceBuffer<i32>> {
         let start = product(tokens, LENGTH_STRIDE)?;
-        Ok(self.lengths.slice(start..start + 2)?)
+        Ok(self.lengths.slice(start..start + PAIR_WIDTH)?)
     }
 
     /// Fills every intermediate with NaN, so a read before a write shows.

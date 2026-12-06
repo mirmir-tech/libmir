@@ -5,9 +5,11 @@
 //! (an update through MLX copied the whole arena whenever it could not take
 //! over the arena's buffer).
 
+use std::collections::HashSet;
+
 use runtime::kv::BlockMove;
 
-use super::{ArenaPages, PagedArenaPool};
+use super::{ArenaPages, PagedArenaPool, freed::lock_arena};
 use crate::engine::{Array, Error, Result, Stream};
 
 impl PagedArenaPool {
@@ -26,15 +28,10 @@ impl PagedArenaPool {
         let count = i32::try_from(moves.len())?;
         let sources = moves.iter().map(|moved| moved.from.0).collect::<Vec<_>>();
         let targets = moves.iter().map(|moved| moved.to.0).collect::<Vec<_>>();
+        validate_disjoint(&sources, &targets)?;
         let source_ids = Array::from_u32(&sources, &[count])?;
         let target_ids = Array::from_u32(&targets, &[count])?;
-        let arenas = self
-            .arenas
-            .lock()
-            .map_err(|_| Error::InvalidModel("paged arena pool lock was poisoned".into()))?
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
+        let arenas = self.arena_handles()?;
         let copy = |array: &Array| -> Result<Array> {
             Array::from_native(stream.kernels().page_move(
                 stream.native(),
@@ -45,11 +42,18 @@ impl PagedArenaPool {
             )?)
         };
         for arena in arenas {
-            let mut arena = arena
-                .lock()
-                .map_err(|_| Error::InvalidModel("paged arena lock was poisoned".into()))?;
+            let mut arena = lock_arena(&arena)?;
             if arena.provide(&targets, maximum, stream)? {
                 self.note_outgrown();
+            }
+            for &source in &sources {
+                if usize::try_from(source)? >= arena.capacity {
+                    return Err(Error::KvBlockOutOfRange {
+                        layer: 0,
+                        block: source,
+                        capacity: arena.capacity,
+                    });
+                }
             }
             arena.pages = match &arena.pages {
                 ArenaPages::Native { keys, values } => {
@@ -67,4 +71,19 @@ impl PagedArenaPool {
         }
         Ok(())
     }
+}
+
+/// Ensures parallel in-place page moves have unique targets disjoint from
+/// sources.
+fn validate_disjoint(sources: &[u32], targets: &[u32]) -> Result<()> {
+    let mut seen_targets = HashSet::with_capacity(targets.len());
+    for &target in targets {
+        if !seen_targets.insert(target) {
+            return Err(Error::InvalidModel("duplicate target block in page move".into()));
+        }
+    }
+    if sources.iter().any(|source| seen_targets.contains(source)) {
+        return Err(Error::InvalidModel("overlapping source and target in page move".into()));
+    }
+    Ok(())
 }

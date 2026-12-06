@@ -93,14 +93,16 @@ impl KimiDeltaLayer {
     }
 }
 
+const NORMALIZE_EPSILON: f32 = 1.0e-6;
+
 /// Unit-RMS queries and keys scaled by `Dk^-1/2` (queries twice), as Gated
 /// `DeltaNet` normalizes them.
 fn normalize(query: &Array, key: &Array, head_dim: i32, stream: &Stream) -> Result<(Array, Array)> {
     let inverse = f32::from(u16::try_from(head_dim)?).sqrt().recip();
     Ok((
         query
-            .rms_norm_unit(1.0e-6, stream)?
+            .rms_norm_unit(NORMALIZE_EPSILON, stream)?
             .multiply_scalar(inverse * inverse, stream)?,
-        key.rms_norm_unit(1.0e-6, stream)?.multiply_scalar(inverse, stream)?,
+        key.rms_norm_unit(NORMALIZE_EPSILON, stream)?.multiply_scalar(inverse, stream)?,
     ))
 }

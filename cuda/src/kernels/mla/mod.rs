@@ -92,7 +92,10 @@ impl LatentAttentionSpec {
     /// prefill has enough query tokens without splitting.
     #[must_use]
     pub(crate) fn splits(heads: usize, tokens: usize) -> usize {
-        (96 / (heads.div_ceil(8) * tokens).max(1)).clamp(1, 32)
+        const SPLIT_TARGET_BLOCKS: usize = 96;
+        const MAX_AUTO_SPLITS: usize = 32;
+        (SPLIT_TARGET_BLOCKS / (heads.div_ceil(HEADS_PER_BLOCK).saturating_mul(tokens)).max(1))
+            .clamp(1, MAX_AUTO_SPLITS)
     }
 
     /// Whether the tensor-core kernels serve this geometry: whole groups of

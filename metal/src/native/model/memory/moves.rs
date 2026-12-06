@@ -21,7 +21,11 @@ impl LoadedModel {
             self.stream.eval_many_with_paged_arenas(&[])?;
         }
         if arenas.holds_freed()? && prefix_reclamation_needed(memory_stats()?) {
-            // Work queued before may still write the freed blocks.
+            // Flush any pending lazy paged-arena graphs and wait for queued
+            // work before unmapping freed tiles.
+            if moves.is_empty() {
+                self.stream.eval_many_with_paged_arenas(&[])?;
+            }
             self.stream.synchronize()?;
             let released = arenas.release_freed()?;
             tracing::debug!(released, "returned the memory of freed Metal K/V blocks");

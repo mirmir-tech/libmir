@@ -104,10 +104,11 @@ impl Kernels {
         let shape = alpha.shape()?;
         let dimensions = shape.dimensions();
         let (heads, key) = match dimensions {
-            [.., heads, key] => (*heads, *key),
+            [.., heads, key] if *heads > 0 && *key > 0 => (*heads, *key),
             _ => return Err(Error::InvalidModel("Kimi Delta gate input has no heads".into())),
         };
-        if a_log.len() != heads || dt_bias.len() != heads * key {
+        let channels = heads.checked_mul(key).ok_or(Error::ShapeOverflow)?;
+        if a_log.len() != heads || dt_bias.len() != channels {
             return Err(Error::InvalidModel("Kimi Delta gate shapes are incompatible".into()));
         }
         let [decay] = self.kimi_delta_gates.dispatch(
@@ -115,7 +116,7 @@ impl Kernels {
             inputs,
             &[mirtal::OutputSpec::new(shape.clone(), mirtal::DType::Float32)],
             &mirtal::Dispatch::new([alpha.len(), 1, 1], [256, 1, 1])
-                .templates([template("CHANNELS", heads * key)?, template("DK", key)?]),
+                .templates([template("CHANNELS", channels)?, template("DK", key)?]),
         )?;
         Ok(decay)
     }

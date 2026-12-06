@@ -14,15 +14,17 @@ extern "C" __global__ void libmir_cuda_kimi_delta_interleave_bf16(
     const __nv_bfloat16* query, const __nv_bfloat16* key,
     const __nv_bfloat16* value, __nv_bfloat16* mixed, unsigned int tokens,
     unsigned int key_width, unsigned int value_width) {
-  const unsigned int row = 2u * key_width + value_width;
+  const unsigned long long row =
+      2ull * static_cast<unsigned long long>(key_width) + value_width;
   const unsigned long long index =
       static_cast<unsigned long long>(blockIdx.x) * blockDim.x + threadIdx.x;
   if (index >= static_cast<unsigned long long>(tokens) * row) return;
   const unsigned long long token = index / row;
-  const unsigned int column = index % row;
+  const unsigned long long column = index % row;
+  const unsigned long long double_key = 2ull * static_cast<unsigned long long>(key_width);
   mixed[index] = column < key_width ? query[token * key_width + column]
-      : column < 2u * key_width     ? key[token * key_width + column - key_width]
-                                    : value[token * value_width + column - 2u * key_width];
+      : column < double_key         ? key[token * key_width + (column - key_width)]
+                                    : value[token * value_width + (column - double_key)];
 }
 
 // The decay exp(-exp(A_log[h]) * softplus(f + dt_bias[c])) of every key
@@ -34,12 +36,13 @@ extern "C" __global__ void libmir_cuda_kimi_delta_gates_bf16(
     const __nv_bfloat16* decay_projection, const __nv_bfloat16* beta,
     const float* a_log, const float* dt_bias, float* decay, float* update,
     unsigned int tokens, unsigned int heads, unsigned int key_dim) {
-  const unsigned int channels = heads * key_dim;
+  const unsigned long long channels =
+      static_cast<unsigned long long>(heads) * key_dim;
   const unsigned long long index =
       static_cast<unsigned long long>(blockIdx.x) * blockDim.x + threadIdx.x;
   if (index >= static_cast<unsigned long long>(tokens) * channels) return;
-  const unsigned int channel = index % channels;
-  const unsigned int head = channel / key_dim;
+  const unsigned long long channel = index % channels;
+  const unsigned long long head = channel / key_dim;
   const float parameter = __bfloat162float(decay_projection[index]) + dt_bias[channel];
   const float softplus = fmaxf(parameter, 0.0f) + log1pf(expf(-fabsf(parameter)));
   decay[index] = expf(-expf(a_log[head]) * softplus);

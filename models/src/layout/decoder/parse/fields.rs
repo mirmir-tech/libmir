@@ -6,8 +6,13 @@ use super::{
 };
 use crate::{
     error::Result,
-    layout::decoder::{AttentionLayerType, StateSpaceHybridConfig},
+    layout::{
+        decoder::{AttentionLayerType, StateSpaceHybridConfig},
+        metadata::{POSITION_KEYS, model_max_length},
+    },
 };
+
+const DEFAULT_MAX_POSITION_EMBEDDINGS: usize = 4096;
 
 pub(super) fn intermediate_size(value: &Value) -> Result<usize> {
     optional_usize(
@@ -84,13 +89,12 @@ pub(super) fn query_key_rows_interleaved(decoder: &Value) -> Result<bool> {
 }
 
 pub(super) fn max_position_embeddings(decoder: &Value) -> Result<usize> {
-    Ok(declared_context(decoder)?.unwrap_or(4096))
+    Ok(declared_context(decoder)?.unwrap_or(DEFAULT_MAX_POSITION_EMBEDDINGS))
 }
 
 /// The context `section` declares: a position limit, else a plausible
 /// `model_max_length`.
 pub(super) fn declared_context(section: &Value) -> Result<Option<usize>> {
-    use crate::layout::metadata::{POSITION_KEYS, model_max_length};
     Ok(optional_usize(section, &POSITION_KEYS)?.or_else(|| model_max_length(section)))
 }
 

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, mem};
 
 use super::{BlockHash, BlockId, BlockTable, KvBlock, PrefixCache};
 use crate::error::{Result, RuntimeError};
@@ -28,7 +28,7 @@ pub struct KvCache {
     residency: KvResidency,
     /// Blocks freed since the backend last heard of them, under
     /// [`KvResidency::Mapped`]: their storage can return its memory.
-    freed: Vec<BlockId>,
+    freed: BTreeSet<BlockId>,
     /// One past the highest block taken so far.
     resident: u32,
     prefix: PrefixCache,
@@ -65,7 +65,7 @@ impl KvCache {
             blocks: cache_blocks,
             free,
             residency,
-            freed: Vec::new(),
+            freed: BTreeSet::new(),
             resident: 0,
             prefix: PrefixCache::default(),
             counters: CacheCounters::default(),
@@ -165,13 +165,13 @@ impl KvCache {
     /// Records a block freed while storage maps blocks individually.
     pub(super) fn note_freed(&mut self, id: BlockId) {
         if self.residency == KvResidency::Mapped {
-            self.freed.push(id);
+            let _inserted = self.freed.insert(id);
         }
     }
 
     /// Blocks freed since the last call (`Mapped` residency only).
     pub(crate) fn take_freed(&mut self) -> Vec<BlockId> {
-        std::mem::take(&mut self.freed)
+        mem::take(&mut self.freed).into_iter().collect()
     }
 
     pub fn evict_prefix(&mut self, hash: BlockHash) -> Result<bool> {

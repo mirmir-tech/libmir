@@ -6,7 +6,7 @@
 //! one and the new one are briefly resident together; doubling keeps such
 //! copies rare.
 
-use super::{Arena, ArenaPages, PagedArenaPool};
+use super::{Arena, ArenaPages, Backing, PagedArenaPool, freed::lock_arena};
 use crate::engine::{Array, Error, Result, Stream};
 
 /// The fewest pages an arena grows by.
@@ -84,23 +84,15 @@ impl PagedArenaPool {
     /// grown arena grows to the blocks in use and a sparse one maps the blocks
     /// written, so before that new K/V needs memory.
     pub(crate) fn holds_pages(&self, pages: usize) -> Result<bool> {
-        let arenas = self
-            .arenas
-            .lock()
-            .map_err(|_| Error::InvalidModel("paged arena pool lock was poisoned".into()))?
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
+        let arenas = self.arena_handles()?;
         if arenas.is_empty() {
             return Ok(false);
         }
         for arena in arenas {
-            let arena = arena
-                .lock()
-                .map_err(|_| Error::InvalidModel("paged arena lock was poisoned".into()))?;
+            let arena = lock_arena(&arena)?;
             let held = match &arena.backing {
-                super::Backing::Grown => arena.capacity,
-                super::Backing::Sparse(sparse) => sparse.committed_blocks(),
+                Backing::Grown => arena.capacity,
+                Backing::Sparse(sparse) => sparse.committed_blocks(),
             };
             drop(arena);
             if held < pages {
