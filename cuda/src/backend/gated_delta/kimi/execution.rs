@@ -19,7 +19,7 @@ use crate::{
 /// recurrence.
 pub(super) const CHUNKED_MIN_TOKENS: usize = 64;
 /// Head width whose convolution fuses split + L2 normalization.
-const FUSED_CONV_HEAD_DIM: usize = 128;
+pub(super) const FUSED_CONV_HEAD_DIM: usize = 128;
 /// Query, key, and value projections stacked into one `[q | k | v]` row.
 pub(super) const QKV_PROJECTIONS: usize = 3;
 

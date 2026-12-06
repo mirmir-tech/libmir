@@ -43,6 +43,7 @@ impl Kernels {
         if threads == 0 {
             return Err(Error::InvalidModel("page move dispatch has no threads".into()));
         }
+        let _ = u32::try_from(threads)?;
         let dispatch = AliasingDispatch::new([PAGES_ALIAS_INPUT_INDEX])
             .constants([
                 u32::try_from(moves)?,

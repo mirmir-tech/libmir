@@ -1,3 +1,5 @@
+use mirtal::memory::{self, SparseBuffer};
+
 use super::Result;
 
 #[derive(Debug, Clone, Copy)]
@@ -10,7 +12,7 @@ pub struct MemoryStats {
 }
 
 pub fn configure_recommended_wired_limit() -> Result<bool> {
-    Ok(mirtal::memory::configure_recommended_wired_limit()?)
+    Ok(memory::configure_recommended_wired_limit()?)
 }
 
 /// Share of the working set MLX's allocator cache may keep where K/V lives in
@@ -21,15 +23,15 @@ const SPARSE_CACHE_DIVISOR: usize = 16;
 
 /// Bounds MLX's allocator cache where K/V arenas map sparse heaps.
 pub fn bound_allocator_cache() -> Result<()> {
-    if mirtal::memory::SparseBuffer::supported() {
-        let recommended = mirtal::memory::stats()?.recommended;
-        let _previous = mirtal::memory::set_cache_limit(recommended / SPARSE_CACHE_DIVISOR)?;
+    if SparseBuffer::supported() {
+        let recommended = memory::stats()?.recommended;
+        let _previous = memory::set_cache_limit(recommended / SPARSE_CACHE_DIVISOR)?;
     }
     Ok(())
 }
 
 pub fn memory_stats() -> Result<MemoryStats> {
-    let stats = mirtal::memory::stats()?;
+    let stats = memory::stats()?;
     Ok(MemoryStats {
         active: stats.active,
         cached: stats.cached,

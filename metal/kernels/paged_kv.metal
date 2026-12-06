@@ -146,6 +146,7 @@ kernel void NAME( \
   uint rest = index / p.page_words; \
   uint move = rest % p.moves; \
   uint head = rest / p.moves; \
+  if (head >= p.kv_heads) return; \
   ulong row = ulong(head) * p.page_capacity; \
   pages[(row + targets[move]) * p.page_words + word] = \
       pages[(row + sources[move]) * p.page_words + word]; \

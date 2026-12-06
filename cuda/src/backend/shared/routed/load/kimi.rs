@@ -13,7 +13,10 @@ use super::{super::SharedRoutedLayerTemplate, required_norm};
 use crate::{
     CudaAffineGatedDeltaMoeLayer, CudaBackend, CudaKimiDeltaLayer, CudaTensorSet, Error,
     KimiDeltaLayerConfig, Result,
-    backend::{feed_forward::LayerNormConfig, hybrid_layer::LinearMixer},
+    backend::{
+        feed_forward::{self, LayerNormConfig},
+        hybrid_layer::LinearMixer,
+    },
 };
 
 pub(super) fn layer(
@@ -30,7 +33,7 @@ pub(super) fn layer(
         )));
     };
     let hidden = decoder.hidden_size;
-    let feed_forward = crate::backend::feed_forward::load(
+    let feed_forward = feed_forward::load(
         backend,
         hidden,
         tensors,

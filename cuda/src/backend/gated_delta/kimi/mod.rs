@@ -30,6 +30,10 @@ pub use weights::KimiDeltaLayerWeights;
 use super::{CudaGatedDeltaState, GatedDeltaStateConfig};
 use crate::{CudaBackend, CudaTensorSet, Error, Result, kernels::KimiDeltaSpec};
 
+const HEAD_DIM_ALIGNMENT: usize = 32;
+const MAX_HEAD_DIM: usize = 256;
+const MIN_CONVOLUTION_KERNEL: usize = 2;
+
 /// Geometry of one Kimi Delta Attention layer: equal query, key and value
 /// heads of one width.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,13 +59,14 @@ impl KimiDeltaLayerConfig {
                 "a Gated DeltaNet layer is not Kimi Delta Attention".into(),
             ));
         };
+        #[allow(clippy::cast_possible_truncation)]
         let config = Self {
             hidden_size,
             heads: spec.value_heads,
             head_dim: spec.value_head_dim,
             convolution_kernel_size: spec.convolution_kernel_size,
             gate_rank,
-            rms_norm_epsilon: rms_norm_epsilon.to_string().parse()?,
+            rms_norm_epsilon: rms_norm_epsilon as f32,
         };
         let shared = spec.key_heads == spec.value_heads && spec.key_head_dim == spec.value_head_dim;
         if !shared {
@@ -105,9 +110,9 @@ impl KimiDeltaLayerConfig {
         if self.hidden_size == 0
             || self.heads == 0
             || self.head_dim == 0
-            || !self.head_dim.is_multiple_of(32)
-            || self.head_dim > 256
-            || self.convolution_kernel_size < 2
+            || !self.head_dim.is_multiple_of(HEAD_DIM_ALIGNMENT)
+            || self.head_dim > MAX_HEAD_DIM
+            || self.convolution_kernel_size < MIN_CONVOLUTION_KERNEL
             || self.gate_rank == 0
             || !self.rms_norm_epsilon.is_finite()
             || self.rms_norm_epsilon < 0.0

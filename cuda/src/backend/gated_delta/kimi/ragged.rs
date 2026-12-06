@@ -1,6 +1,6 @@
 use mircuda::{DeviceBuffer, bf16};
 
-use super::execution::CudaKimiDeltaExecution;
+use super::execution::{CudaKimiDeltaExecution, FUSED_CONV_HEAD_DIM};
 use crate::{
     Error, Result,
     backend::gated_delta::{CudaGatedDeltaState, RowSegment, row_segments},
@@ -41,7 +41,7 @@ impl CudaKimiDeltaExecution {
                 state.stage_convolution()?;
             }
         }
-        if self.config.head_dim != 128 {
+        if self.config.head_dim != FUSED_CONV_HEAD_DIM {
             self.split_normalize(scratch)?;
         }
         for RowSegment { row, offset, count, checkpoint } in segments {

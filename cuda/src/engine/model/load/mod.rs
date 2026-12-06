@@ -8,6 +8,7 @@ use super::{LoadedModel, capacity::max_sequence_blocks};
 use crate::{
     Result,
     engine::{CudaEngine, runner::RunnerQueue, vision::model::load_vision_model},
+    tensor::release_files_cache,
 };
 
 mod runner;
@@ -79,9 +80,7 @@ impl CudaEngine {
             inline,
         )?;
         self.backend.synchronize()?;
-        crate::tensor::release_files_cache(
-            inspected.catalog.tensors.iter().map(|tensor| tensor.file.as_path()),
-        );
+        release_files_cache(inspected.catalog.tensors.iter().map(|tensor| tensor.file.as_path()));
         let loaded = LoadedModel {
             manifest: manifest.clone(),
             layout: inspected.layout.clone(),

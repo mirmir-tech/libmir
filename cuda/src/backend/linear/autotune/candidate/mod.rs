@@ -6,7 +6,7 @@ use mircuda::{
 };
 
 use super::super::CudaBackend;
-use crate::{DenseExecution, DensePlanRequest, Error, Result};
+use crate::{DenseExecution, DensePlanRequest, Error, Result, backend::planning::few_row_vector};
 
 #[derive(Debug)]
 pub(super) struct Candidate {
@@ -110,7 +110,7 @@ impl Plan {
 /// and a few rows the block-per-row kernel that reads each weight row once.
 pub(super) fn candidates(request: DensePlanRequest, multiprocessors: u32) -> Vec<DenseExecution> {
     let mut executions = vec![DenseExecution::Matrix, DenseExecution::CublasLt];
-    if crate::backend::planning::few_row_vector(request) {
+    if few_row_vector(request) {
         executions.push(DenseExecution::Vector);
     }
     if request.tokens == 1 {

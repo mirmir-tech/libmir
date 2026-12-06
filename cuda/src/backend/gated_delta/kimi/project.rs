@@ -4,7 +4,7 @@
 use mircuda::{DeviceBuffer, bf16};
 
 use super::{
-    execution::{CudaKimiDeltaExecution, Projections},
+    execution::{CudaKimiDeltaExecution, FUSED_CONV_HEAD_DIM, Projections, QKV_PROJECTIONS},
     scratch::KimiDeltaScratch,
 };
 use crate::{
@@ -29,13 +29,9 @@ impl CudaKimiDeltaExecution {
                 for (projection, output) in projections.iter_mut().zip([&mut *query, key, value]) {
                     projection.execute(input, output)?;
                 }
-                let [query, key, value] = scratch
-                    .separate
-                    .as_ref()
-                    .ok_or(Error::InvalidExecutionPlan("Kimi Delta projection rows are missing"))?;
                 self.kernels.interleave(
                     stream,
-                    [query, key, value],
+                    [&*query, &*key, &*value],
                     &mut scratch.mixed,
                     self.tokens,
                 )?;
@@ -71,11 +67,13 @@ impl CudaKimiDeltaExecution {
         count: usize,
     ) -> Result<()> {
         let width = self.config.width()?;
-        let stride = 3 * width;
+        let stride = width
+            .checked_mul(QKV_PROJECTIONS)
+            .ok_or(Error::InvalidDecoderKernel("Kimi Delta convolution stride overflow"))?;
         let rows = |width: usize| offset * width..(offset + count) * width;
         let mixed = scratch.mixed.slice(rows(stride))?;
         let convolution = &self.weights.convolution;
-        if self.config.head_dim == 128 {
+        if self.config.head_dim == FUSED_CONV_HEAD_DIM {
             return state.convolve_silu_split_normalize_strided(
                 count,
                 &mixed,
