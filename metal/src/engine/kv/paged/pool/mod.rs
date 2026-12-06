@@ -16,6 +16,7 @@ mod moves;
 mod sparse;
 use backing::create;
 pub(super) use backing::{ArenaSize, Backing};
+use freed::{POOL_LOCK_POISONED, lock_arena};
 pub(super) use growth::target as growth_target;
 pub(super) use key::ArenaKey;
 
@@ -121,10 +122,8 @@ impl PagedArenaPool {
             dimensions[3],
             keys.native().dtype()?,
         )?;
-        let mut arenas = self
-            .arenas
-            .lock()
-            .map_err(|_| Error::InvalidModel("paged arena pool lock was poisoned".into()))?;
+        let mut arenas =
+            self.arenas.lock().map_err(|_| Error::InvalidModel(POOL_LOCK_POISONED.into()))?;
         if let Some(arena) = arenas.get(&key) {
             return Ok(Arc::clone(arena));
         }
@@ -135,17 +134,8 @@ impl PagedArenaPool {
     }
 
     pub(crate) fn detach_evaluated_graphs(&self, stream: &Stream) -> Result<()> {
-        let arenas = {
-            let arenas = self
-                .arenas
-                .lock()
-                .map_err(|_| Error::InvalidModel("paged arena pool lock was poisoned".into()))?;
-            arenas.values().cloned().collect::<Vec<_>>()
-        };
-        for arena in arenas {
-            let arena = arena
-                .lock()
-                .map_err(|_| Error::InvalidModel("paged arena lock was poisoned".into()))?;
+        for arena in self.arena_handles()? {
+            let arena = lock_arena(&arena)?;
             for array in arena.pages.arrays() {
                 array.detach_graph(stream)?;
             }
@@ -154,18 +144,10 @@ impl PagedArenaPool {
     }
 
     pub(crate) fn eval_with_graph_roots(&self, roots: &[&Array], stream: &Stream) -> Result<()> {
-        let arenas = {
-            let arenas = self
-                .arenas
-                .lock()
-                .map_err(|_| Error::InvalidModel("paged arena pool lock was poisoned".into()))?;
-            arenas.values().cloned().collect::<Vec<_>>()
-        };
+        let arenas = self.arena_handles()?;
         let mut paged = Vec::with_capacity(arenas.len() * 4);
         for arena in arenas {
-            let arena = arena
-                .lock()
-                .map_err(|_| Error::InvalidModel("paged arena lock was poisoned".into()))?;
+            let arena = lock_arena(&arena)?;
             for array in arena.pages.arrays() {
                 paged.push(Array::from_native(array.native().clone())?);
             }
@@ -178,11 +160,7 @@ impl PagedArenaPool {
 
     #[cfg(test)]
     pub(crate) fn resident_arenas(&self) -> Result<usize> {
-        let arenas = self
-            .arenas
-            .lock()
-            .map_err(|_| Error::InvalidModel("paged arena pool lock was poisoned".into()))?;
-        Ok(arenas.len())
+        Ok(self.arena_handles()?.len())
     }
 }
 

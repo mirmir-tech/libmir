@@ -24,10 +24,15 @@ pub(in crate::backend) struct SelectedDenseScratchKey {
 }
 
 #[derive(Debug)]
+pub(super) struct ExpertMajorState {
+    pub(super) dispatch: ExpertMajorScratch,
+    pub(super) tensor_core: TensorCoreScratch,
+}
+
+#[derive(Debug)]
 pub(in crate::backend) struct SelectedDenseScratch {
     pub(super) down_partial: DeviceBuffer<f32>,
-    pub(super) dispatch: Option<ExpertMajorScratch>,
-    pub(super) tensor_core: Option<TensorCoreScratch>,
+    pub(super) expert_major: Option<ExpertMajorState>,
 }
 
 impl SelectedDenseScratch {
@@ -46,13 +51,14 @@ impl SelectedDenseScratch {
         };
         Ok(Self {
             down_partial: backend.inner.pool.allocate(&backend.inner.stream, partial_elements)?,
-            dispatch: key
+            expert_major: key
                 .expert_major
-                .then(|| ExpertMajorScratch::new(backend, key.experts, assignments))
-                .transpose()?,
-            tensor_core: key
-                .expert_major
-                .then(|| TensorCoreScratch::new(backend, operation))
+                .then(|| -> Result<ExpertMajorState> {
+                    Ok(ExpertMajorState {
+                        dispatch: ExpertMajorScratch::new(backend, key.experts, assignments)?,
+                        tensor_core: TensorCoreScratch::new(backend, operation)?,
+                    })
+                })
                 .transpose()?,
         })
     }

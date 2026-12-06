@@ -25,6 +25,12 @@ use crate::{Error, Result, kernels::geometry::product};
 /// Context rows the expansion plans round up to, and the page size the
 /// fused attention reads the expanded keys and values in.
 const CONTEXT_ROWS: usize = 64;
+/// Elements in [`LatentExpansionBuffers::starts`]: `[q0, q1, ctx_len, c0, c1]`.
+const STARTS_LEN: usize = 5;
+const REGIONS_BASE: usize = 1;
+const EXPANDED_KV_COPIES: usize = 2;
+const QUERY_AND_OUTPUT_COPIES: usize = 2;
+const STATISTICS_BUFFERS: usize = 2;
 
 /// Plans of expanded attention for one layer geometry.
 #[derive(Debug)]
@@ -110,8 +116,13 @@ impl LatentExpansion {
     ) -> usize {
         let head_rows = spec.heads * head_dim(spec).unwrap_or(0);
         let pages = capacity.div_ceil(CONTEXT_ROWS);
-        2 * (capacity * (spec.row_width() + 2 * head_rows) + 2 * queries * head_rows)
-            + 4 * (6 + sequences * (pages + 1) + queries * spec.heads * (spec.value_dim + 2))
+        let bf16_elements = capacity * (spec.row_width() + EXPANDED_KV_COPIES * head_rows)
+            + QUERY_AND_OUTPUT_COPIES * queries * head_rows;
+        let u32_elements = STARTS_LEN + REGIONS_BASE + sequences * (pages + 1);
+        let f32_elements = queries * spec.heads * (spec.value_dim + STATISTICS_BUFFERS);
+        bf16_elements * size_of::<bf16>()
+            + u32_elements * size_of::<u32>()
+            + f32_elements * size_of::<f32>()
     }
 
     /// Context tokens one expansion holds.
@@ -149,8 +160,8 @@ impl LatentExpansion {
             } else {
                 None
             },
-            starts: pool.allocate(stream, 5)?,
-            regions: pool.allocate(stream, sequences + 1)?,
+            starts: pool.allocate(stream, STARTS_LEN)?,
+            regions: pool.allocate(stream, sequences + REGIONS_BASE)?,
             table: pool.allocate(stream, product(sequences, pages)?)?,
             sequences,
             statistics: pool.allocate(stream, product(queries, spec.heads)?)?,

@@ -1,6 +1,6 @@
 use mircuda::{DeviceBuffer, bf16};
 
-use super::KimiDeltaLayerConfig;
+use super::{KimiDeltaLayerConfig, execution::QKV_PROJECTIONS};
 use crate::{
     CudaBackend, Error, Result,
     kernels::{KimiDeltaChunkedScratch, KimiDeltaSpec},
@@ -79,14 +79,17 @@ impl KimiDeltaScratch {
             Ok(pool.allocate_zeroed(stream, size(width)?)?)
         };
         let width = key.width;
+        let qkv_width = width
+            .checked_mul(QKV_PROJECTIONS)
+            .ok_or(Error::InvalidDecoderKernel("Kimi Delta scratch overflow"))?;
         Ok(Self {
             separate: if key.stacked {
                 None
             } else {
                 Some([bf16(width)?, bf16(width)?, bf16(width)?])
             },
-            mixed: bf16(3 * width)?,
-            convolved: zeroed(3 * width)?,
+            mixed: bf16(qkv_width)?,
+            convolved: zeroed(qkv_width)?,
             query: bf16(width)?,
             key: bf16(width)?,
             value: bf16(width)?,

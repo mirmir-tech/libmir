@@ -123,9 +123,7 @@ fn bank(
     let mut stagings: [Option<PinnedBuffer<bf16>>; STAGING_SLOTS] = [None, None];
     let mut shards: HashMap<PathBuf, File> = HashMap::new();
     for (expert, binding) in parts.into_iter().enumerate() {
-        if !matches!(binding.storage, TensorStorage::Dense { bias: None, .. })
-            || binding.transforms.contains(&BindingTransform::Transpose)
-        {
+        if !is_direct_dense(binding) {
             return Err(Error::UnsupportedDecoderLayer(format!(
                 "stacked CUDA experts need dense untransposed tensors without bias: {}",
                 binding.source
@@ -150,6 +148,22 @@ fn bank(
         stream.copy_to_device(staging, &mut bank.slice(target..target + matrix)?)?;
     }
     Ok(bank)
+}
+
+impl DenseExpertWeights {
+    /// Whether an individual dense expert tensor can be streamed directly from
+    /// the checkpoint into its stacked bank (BF16, untransposed, without bias).
+    pub(crate) fn can_stream_individual(binding: &TensorBinding, catalog: &TensorCatalog) -> bool {
+        is_direct_dense(binding)
+            && catalog
+                .get(&binding.source)
+                .is_some_and(|info| info.dtype == TensorDType::Dense(DenseDType::Bf16))
+    }
+}
+
+fn is_direct_dense(binding: &TensorBinding) -> bool {
+    matches!(binding.storage, TensorStorage::Dense { bias: None, .. })
+        && !binding.transforms.contains(&BindingTransform::Transpose)
 }
 
 /// Reads one BF16 `[output, input]` expert matrix from its checkpoint file

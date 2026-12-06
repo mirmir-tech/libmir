@@ -4,8 +4,6 @@
 
 use std::{collections::BTreeSet, mem};
 
-use mirtal::memory::SparseBuffer;
-
 use super::{SparsePages, runs};
 use crate::engine::Result;
 
@@ -33,12 +31,13 @@ impl SparsePages {
         if self.freed.is_empty() {
             return Ok(0);
         }
-        let before: usize = self.buffers.iter().map(SparseBuffer::mapped_bytes).sum();
+        let before: usize = self.planes.iter().map(|plane| plane.buffer.mapped_bytes()).sum();
         let unused = |block: usize| !self.committed[block] || self.freed.contains(&block);
         let rows = self.kv_heads * self.capacity;
-        let mut releases = Vec::with_capacity(self.buffers.len());
-        for (buffer, &bytes) in self.buffers.iter().zip(&self.block_bytes) {
-            let tile = buffer.tile_bytes();
+        let mut releases = Vec::with_capacity(self.planes.len());
+        for plane in &self.planes {
+            let tile = plane.buffer.tile_bytes();
+            let bytes = plane.block_bytes;
             let mut tiles = BTreeSet::new();
             for &block in &self.freed {
                 for head in 0..self.kv_heads {
@@ -55,8 +54,8 @@ impl SparsePages {
             }
             releases.push(runs(tiles));
         }
-        for (buffer, tiles) in self.buffers.iter_mut().zip(releases) {
-            buffer.release(&tiles)?;
+        for (plane, tiles) in self.planes.iter_mut().zip(releases) {
+            plane.buffer.release(&tiles)?;
         }
         for block in mem::take(&mut self.freed) {
             if self.committed[block] {
@@ -64,7 +63,7 @@ impl SparsePages {
                 self.committed_blocks -= 1;
             }
         }
-        let after: usize = self.buffers.iter().map(SparseBuffer::mapped_bytes).sum();
+        let after: usize = self.planes.iter().map(|plane| plane.buffer.mapped_bytes()).sum();
         Ok(before.saturating_sub(after))
     }
 }

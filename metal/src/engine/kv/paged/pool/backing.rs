@@ -1,5 +1,7 @@
 //! Where an arena's pages live, and how an arena is created over them.
 
+use mirtal::{DType, Shape};
+
 use super::{Arena, ArenaKey, ArenaPages, sparse::SparsePages};
 use crate::engine::{Array, Error, Result, Stream};
 
@@ -49,16 +51,7 @@ pub(super) fn create(key: ArenaKey, size: ArenaSize, stream: &Stream) -> Result<
     let ArenaSize { initial: capacity, maximum } = size;
     if maximum > 0 && SparsePages::supported() {
         let (pages, sparse) = SparsePages::create(key, maximum)?;
-        return Ok(Arena {
-            pages,
-            capacity: maximum,
-            page_size: key.page_size,
-            kv_heads: key.kv_heads,
-            head_dim: key.head_dim,
-            backing: Backing::Sparse(sparse),
-            #[cfg(test)]
-            unbound_refs: vec![0; maximum],
-        });
+        return Ok(build_arena(pages, maximum, key, Backing::Sparse(sparse)));
     }
     if capacity == 0 {
         return Err(Error::KvPageCapacity {
@@ -67,37 +60,33 @@ pub(super) fn create(key: ArenaKey, size: ArenaSize, stream: &Stream) -> Result<
             maximum: 0,
         });
     }
-    let shape = mirtal::Shape::new([key.kv_heads, capacity, key.page_size, key.stored_dim])?;
+    let shape = Shape::new([key.kv_heads, capacity, key.page_size, key.stored_dim])?;
     let graph = stream.native().graph();
     let keys = Array::from_native(graph.full(&shape, 0.0, key.dtype)?)?;
     let values = Array::from_native(graph.full(&shape, 0.0, key.dtype)?)?;
     let pages = if key.format.quantized() {
-        let scale_shape = mirtal::Shape::new([key.kv_heads, capacity, key.page_size])?;
+        let scale_shape = Shape::new([key.kv_heads, capacity, key.page_size])?;
         ArenaPages::Quantized {
             keys,
             values,
-            key_scales: Array::from_native(graph.full(
-                &scale_shape,
-                1.0,
-                mirtal::DType::Float32,
-            )?)?,
-            value_scales: Array::from_native(graph.full(
-                &scale_shape,
-                1.0,
-                mirtal::DType::Float32,
-            )?)?,
+            key_scales: Array::from_native(graph.full(&scale_shape, 1.0, DType::Float32)?)?,
+            value_scales: Array::from_native(graph.full(&scale_shape, 1.0, DType::Float32)?)?,
         }
     } else {
         ArenaPages::Native { keys, values }
     };
-    Ok(Arena {
+    Ok(build_arena(pages, capacity, key, Backing::Grown))
+}
+
+fn build_arena(pages: ArenaPages, capacity: usize, key: ArenaKey, backing: Backing) -> Arena {
+    Arena {
         pages,
         capacity,
         page_size: key.page_size,
         kv_heads: key.kv_heads,
         head_dim: key.head_dim,
-        backing: Backing::Grown,
+        backing,
         #[cfg(test)]
         unbound_refs: vec![0; capacity],
-    })
+    }
 }

@@ -8,7 +8,7 @@ use runtime::kv::BlockId;
 use super::{Arena, PagedArenaPool, backing::Backing};
 use crate::engine::{Error, Result};
 
-const POOL_LOCK_POISONED: &str = "paged arena pool lock was poisoned";
+pub(super) const POOL_LOCK_POISONED: &str = "paged arena pool lock was poisoned";
 const ARENA_LOCK_POISONED: &str = "paged arena lock was poisoned";
 
 pub(super) fn lock_arena(arena: &Mutex<Arena>) -> Result<MutexGuard<'_, Arena>> {

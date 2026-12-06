@@ -5,14 +5,14 @@ use models::{
     layout::{AttentionLayerType, DecoderConfig},
     semantic::SemanticModelSpec,
     weights::{
-        BindingTransform, DenseDType, LayerTensorRole, TensorBinding, TensorCatalog, TensorDType,
-        TensorInfo, TensorStorage, WeightBindingPlan,
+        LayerTensorRole, TensorBinding, TensorCatalog, TensorInfo, TensorStorage, WeightBindingPlan,
     },
 };
 
 use super::{SharedRoutedModelLoadConfig, model::payload_bytes};
 use crate::{
     CudaAdmitted, CudaArchitecture, CudaBackend, CudaSharedRoutedModelTemplate, Error, Result,
+    backend::DenseExpertWeights,
 };
 
 impl CudaBackend {
@@ -114,7 +114,7 @@ fn shared_routed_source<'a>(
                 binding.role.layer_tensor(),
                 Some(LayerTensorRole::ExpertProjection { expert: Some(_), .. })
             ) && (!matches!(binding.storage, TensorStorage::Dense { .. })
-                || streamed_dense(binding, catalog))
+                || DenseExpertWeights::can_stream_individual(binding, catalog))
         })
         .flat_map(|binding| binding.physical_sources())
         .collect::<HashSet<_>>();
@@ -142,16 +142,6 @@ fn shared_routed_source<'a>(
         .filter(|name| seen.insert(*name))
         .map(|name| required(catalog, name))
         .collect()
-}
-
-/// A dense per-expert tensor the expert loader reads from the checkpoint
-/// itself: BF16, without bias or transpose.
-fn streamed_dense(binding: &TensorBinding, catalog: &TensorCatalog) -> bool {
-    matches!(binding.storage, TensorStorage::Dense { bias: None, .. })
-        && !binding.transforms.contains(&BindingTransform::Transpose)
-        && catalog
-            .get(&binding.source)
-            .is_some_and(|info| info.dtype == TensorDType::Dense(DenseDType::Bf16))
 }
 
 /// Tensors uploaded in their checkpoint dtype; every other floating tensor

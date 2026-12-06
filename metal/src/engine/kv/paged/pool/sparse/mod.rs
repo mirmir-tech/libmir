@@ -16,14 +16,19 @@ use crate::engine::{Array, Error, Result, Stream};
 
 const SPARSE_PAGE_ARRAY_LABEL: &str = "sparse page array";
 
+/// One sparse buffer and the byte span of a single `[head, block]` slice in it.
+#[derive(Debug)]
+struct SparsePlane {
+    buffer: SparseBuffer,
+    block_bytes: usize,
+}
+
 /// The sparse buffers under an arena's page arrays, in [`ArenaPages::arrays`]
 /// order, and which blocks have memory.
 #[derive(Debug)]
 pub(in crate::engine::kv::paged) struct SparsePages {
     layer: usize,
-    buffers: Vec<SparseBuffer>,
-    /// Bytes one block of one head takes in each buffer.
-    block_bytes: Vec<usize>,
+    planes: Vec<SparsePlane>,
     kv_heads: usize,
     capacity: usize,
     committed: Vec<bool>,
@@ -49,9 +54,8 @@ impl SparsePages {
             let scales = vec![key.kv_heads, capacity, key.page_size];
             specs.extend([(scales.clone(), DType::Float32), (scales, DType::Float32)]);
         }
-        let mut buffers = Vec::with_capacity(specs.len());
+        let mut planes = Vec::with_capacity(specs.len());
         let mut arrays = Vec::with_capacity(specs.len());
-        let mut block_bytes = Vec::with_capacity(specs.len());
         for (shape, dtype) in specs {
             // One block of one head: every dimension after the block's.
             let elements = shape[2..]
@@ -69,16 +73,14 @@ impl SparsePages {
             let buffer = SparseBuffer::new(total_bytes)?;
             let shape = shape.into_iter().map(i32::try_from).collect::<StdResult<Vec<_>, _>>()?;
             arrays.push(Array::from_native(buffer.array(&shape, dtype)?)?);
-            buffers.push(buffer);
-            block_bytes.push(bytes);
+            planes.push(SparsePlane { buffer, block_bytes: bytes });
         }
         let pages = unpack_pages(key.format.quantized(), arrays)?;
         Ok((
             pages,
             Self {
                 layer: key.layer,
-                buffers,
-                block_bytes,
+                planes,
                 kv_heads: key.kv_heads,
                 capacity,
                 committed: vec![false; capacity],
@@ -125,23 +127,23 @@ impl SparsePages {
             return Ok(false);
         }
         let runs = runs(fresh.iter().copied());
-        for (buffer, &bytes) in self.buffers.iter_mut().zip(&self.block_bytes) {
-            let tile = buffer.tile_bytes();
+        for plane in &mut self.planes {
+            let tile = plane.buffer.tile_bytes();
             let mut tiles = Vec::with_capacity(runs.len() * self.kv_heads);
             for head in 0..self.kv_heads {
                 for run in &runs {
-                    let start = (head * self.capacity + run.start) * bytes;
-                    let end = (head * self.capacity + run.end) * bytes;
+                    let start = (head * self.capacity + run.start) * plane.block_bytes;
+                    let end = (head * self.capacity + run.end) * plane.block_bytes;
                     tiles.push(start / tile..end.div_ceil(tile));
                 }
             }
-            buffer.commit(&tiles)?;
+            plane.buffer.commit(&tiles)?;
         }
         let ready = self
-            .buffers
+            .planes
             .iter()
             .zip(pages.arrays())
-            .map(|(buffer, array)| buffer.ready(array.native(), stream.native()))
+            .map(|(plane, array)| plane.buffer.ready(array.native(), stream.native()))
             .collect::<MirtalResult<Vec<_>>>()?;
         let wrapped = ready.into_iter().map(Array::from_native).collect::<Result<Vec<_>>>()?;
         *pages = unpack_pages(matches!(pages, ArenaPages::Quantized { .. }), wrapped)?;

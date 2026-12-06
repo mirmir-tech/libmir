@@ -3,7 +3,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use mircuda::{Compiler, CompilerConfig, DeviceInfo, Driver, MemoryPoolStats};
+use mircuda::{
+    Compiler, CompilerConfig, Context, DeviceInfo, Driver, MemoryPool, MemoryPoolStats, Stream,
+};
 
 use super::{
     CudaBackend, CudaExecutionPlanner, CudaHardwareProfile, CudaRuntime,
@@ -11,6 +13,18 @@ use super::{
     tuning::CudaAutoTuner,
 };
 use crate::{CudaConfig, Error, Result, TensorUploadBatch, kernels::DenseCast};
+
+struct RuntimeHandles {
+    device: DeviceInfo,
+    context: Context,
+    stream: Stream,
+    auxiliary_stream: Stream,
+    pool: MemoryPool,
+    pool_release_slack: u64,
+    compiler: Arc<Compiler>,
+    planner: CudaExecutionPlanner,
+    tuner: CudaAutoTuner,
+}
 
 impl CudaBackend {
     /// Initializes one CUDA device, explicit stream, memory pool, and plan
@@ -46,37 +60,17 @@ impl CudaBackend {
         )?);
         let planner = CudaExecutionPlanner::new(CudaHardwareProfile::from_device(&info)?, planning);
         let tuner = CudaAutoTuner::new(&info, tuning);
-        Ok(Self {
-            inner: Arc::new(CudaRuntime {
-                dense_scratch: DenseScratchPool::default(),
-                layer_scratch: LayerScratchPool::default(),
-                gated_delta_scratch: ScratchPool::default(),
-                gated_attention_scratch: ScratchPool::default(),
-                kimi_delta_scratch: ScratchPool::default(),
-                selected_dense_scratch: ScratchPool::default(),
-                shared_moe_scratch: ScratchPool::default(),
-                gated_delta_batches: ScratchPool::default(),
-                latent_moe_scratch: ScratchPool::default(),
-                latent_attention_scratch: ScratchPool::default(),
-                mamba2_scratch: ScratchPool::default(),
-                decode_workspaces: ScratchPool::default(),
-                device: info,
-                context,
-                stream,
-                auxiliary_stream,
-                pool,
-                pool_release_slack: memory_pool_release_threshold,
-                compiler,
-                mxfp8_scratch: Mutex::new(HashMap::new()),
-                nvfp4_bucket_scratch: Mutex::new(HashMap::new()),
-                ggml_scratch: Mutex::new(HashMap::new()),
-                ggml_activations: Mutex::new(HashMap::new()),
-                nvfp4_marlin_scratch: Mutex::new(HashMap::new()),
-                gated_delta_workspace: Mutex::new(None),
-                planner,
-                tuner,
-            }),
-        })
+        Ok(Self::from_handles(RuntimeHandles {
+            device: info,
+            context,
+            stream,
+            auxiliary_stream,
+            pool,
+            pool_release_slack: memory_pool_release_threshold,
+            compiler,
+            planner,
+            tuner,
+        }))
     }
 
     /// Returns the selected CUDA device properties.
@@ -116,6 +110,20 @@ impl CudaBackend {
     }
 
     pub(crate) fn auxiliary_backend(&self) -> Self {
+        Self::from_handles(RuntimeHandles {
+            device: self.inner.device.clone(),
+            context: self.inner.context.clone(),
+            stream: self.inner.auxiliary_stream.clone(),
+            auxiliary_stream: self.inner.auxiliary_stream.clone(),
+            pool: self.inner.pool.clone(),
+            pool_release_slack: self.inner.pool_release_slack,
+            compiler: self.inner.compiler.clone(),
+            planner: self.inner.planner,
+            tuner: self.inner.tuner.clone(),
+        })
+    }
+
+    fn from_handles(handles: RuntimeHandles) -> Self {
         Self {
             inner: Arc::new(CudaRuntime {
                 dense_scratch: DenseScratchPool::default(),
@@ -130,21 +138,21 @@ impl CudaBackend {
                 latent_attention_scratch: ScratchPool::default(),
                 mamba2_scratch: ScratchPool::default(),
                 decode_workspaces: ScratchPool::default(),
-                device: self.inner.device.clone(),
-                context: self.inner.context.clone(),
-                stream: self.inner.auxiliary_stream.clone(),
-                auxiliary_stream: self.inner.auxiliary_stream.clone(),
-                pool: self.inner.pool.clone(),
-                pool_release_slack: self.inner.pool_release_slack,
-                compiler: self.inner.compiler.clone(),
+                device: handles.device,
+                context: handles.context,
+                stream: handles.stream,
+                auxiliary_stream: handles.auxiliary_stream,
+                pool: handles.pool,
+                pool_release_slack: handles.pool_release_slack,
+                compiler: handles.compiler,
                 mxfp8_scratch: Mutex::new(HashMap::new()),
                 nvfp4_bucket_scratch: Mutex::new(HashMap::new()),
                 ggml_scratch: Mutex::new(HashMap::new()),
                 ggml_activations: Mutex::new(HashMap::new()),
                 nvfp4_marlin_scratch: Mutex::new(HashMap::new()),
                 gated_delta_workspace: Mutex::new(None),
-                planner: self.inner.planner,
-                tuner: self.inner.tuner.clone(),
+                planner: handles.planner,
+                tuner: handles.tuner,
             }),
         }
     }

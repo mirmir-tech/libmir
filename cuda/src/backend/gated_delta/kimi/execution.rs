@@ -18,6 +18,10 @@ use crate::{
 /// Tokens from which a row runs the chunked prefill instead of the serial
 /// recurrence.
 pub(super) const CHUNKED_MIN_TOKENS: usize = 64;
+/// Head width whose convolution fuses split + L2 normalization.
+const FUSED_CONV_HEAD_DIM: usize = 128;
+/// Query, key, and value projections stacked into one `[q | k | v]` row.
+pub(super) const QKV_PROJECTIONS: usize = 3;
 
 /// The query, key and value projections of one execution.
 #[derive(Debug)]
@@ -71,7 +75,10 @@ impl CudaKimiDeltaExecution {
         let (hidden, width, rank) = (config.hidden_size, config.width()?, config.gate_rank);
         let projections = match &weights.projections {
             KimiDeltaProjections::Stacked(weight) => {
-                Projections::Stacked(Box::new(projection(hidden, 3 * width, weight)?))
+                let stacked_width = width
+                    .checked_mul(QKV_PROJECTIONS)
+                    .ok_or(Error::InvalidDecoderKernel("Kimi Delta projection width overflow"))?;
+                Projections::Stacked(Box::new(projection(hidden, stacked_width, weight)?))
             },
             KimiDeltaProjections::Separate(separate) => {
                 let [query, key, value] = &**separate;
@@ -156,7 +163,7 @@ impl CudaKimiDeltaExecution {
         let scratch = &mut *guard;
         self.project(scratch, input)?;
         self.convolve(scratch, state, 0, self.tokens)?;
-        if self.config.head_dim != 128 {
+        if self.config.head_dim != FUSED_CONV_HEAD_DIM {
             self.split_normalize(scratch)?;
         }
         self.recur(scratch, state, 0, self.tokens)?;

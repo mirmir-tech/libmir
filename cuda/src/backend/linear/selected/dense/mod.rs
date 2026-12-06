@@ -124,34 +124,28 @@ impl SelectedDenseMoeBf16 {
         };
         let mut guard = self.scratch.lock()?;
         let scratch = &mut *guard;
-        let mut dispatch = scratch.dispatch.as_mut().map(scratch::ExpertMajorScratch::borrow);
-        if let Some(dispatch) = dispatch.as_mut() {
-            self.operation.prepare_expert_major(&self.stream, selected, dispatch)?;
+        if let Some(expert_major) = scratch.expert_major.as_mut() {
+            let mut dispatch = expert_major.dispatch.borrow();
+            self.operation.prepare_expert_major(&self.stream, selected, &mut dispatch)?;
             let down = &weights.down;
             let down_weight = down.weight.as_bf16().ok_or_else(|| dtype(&down.weight))?;
             let down_bias =
                 down.bias.as_ref().and_then(crate::CudaTensor::as_bf16).unwrap_or(fallback);
-            return scratch
-                .tensor_core
-                .as_mut()
-                .ok_or(crate::Error::InvalidExecutionPlan(
-                    "dense grouped tensor-core execution was not prepared",
-                ))?
-                .execute(
-                    &self.operation,
-                    &self.stream,
-                    input,
-                    selected,
-                    routing,
-                    gate_weight,
-                    gate_bias,
-                    down_weight,
-                    down_bias,
-                    intermediate,
-                    &mut scratch.down_partial,
-                    output,
-                    dispatch,
-                );
+            return expert_major.tensor_core.execute(
+                &self.operation,
+                &self.stream,
+                input,
+                selected,
+                routing,
+                gate_weight,
+                gate_bias,
+                down_weight,
+                down_bias,
+                intermediate,
+                &mut scratch.down_partial,
+                output,
+                &dispatch,
+            );
         }
         self.operation.gated(&self.stream, &mut gate)?;
         let partial = &mut scratch.down_partial;

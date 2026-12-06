@@ -11,15 +11,25 @@ use super::{
     weights::QueryWeights,
 };
 use crate::{
-    CudaBackend, DenseRole, Error, ExecutionPhase, PagedKvCache, Result,
+    CudaBackend, CudaTensor, DenseRole, Error, ExecutionPhase, PagedKvCache, Result,
     backend::{
         layer_scratch::SharedLayerScratch, linear::CheckpointProjection,
         scratch_pool::SharedScratch, state_space_hybrid::TailExecution,
     },
     kernels::{
-        LatentAbsorption, LatentAttention, LatentExpandedRows, LatentExpansion, ShiftedRmsNorm,
+        LatentAbsorption, LatentAttention, LatentExpandedRows, LatentExpansion, LatentSegmentPlans,
+        LatentUpLayout, ShiftedRmsNorm,
     },
 };
+
+const BF16_DTYPE: &str = "BF16";
+
+/// Expanded prefill execution plans paired with their segmented fallback plans.
+#[derive(Debug)]
+struct ExpandedExecution {
+    expansion: LatentExpansion,
+    segment_plans: LatentSegmentPlans,
+}
 
 /// Kernels, plans and scratch of one latent attention layer for a fixed
 /// number of rows.
@@ -34,10 +44,9 @@ pub struct CudaLatentAttentionExecution {
     output: CheckpointProjection,
     attention: LatentAttention,
     absorption: LatentAbsorption,
-    /// Plans of a split launch's absorbed rows.
-    segment_plans: Option<crate::kernels::LatentSegmentPlans>,
-    /// Expanded prefill attention, for prefill plans of enough rows.
-    expansion: Option<LatentExpansion>,
+    /// Expanded prefill attention and segmented plans, for prefill plans of
+    /// enough rows.
+    expanded: Option<ExpandedExecution>,
     /// Buffers shared by every latent layer of this shape.
     latent_scratch: SharedScratch<LatentScratch>,
     tail: TailExecution,
@@ -112,11 +121,19 @@ impl CudaLatentAttentionExecution {
         let spec = geometry.kernel_spec(tokens, layer.block_size);
         let attention = LatentAttention::compile(&backend.inner.compiler, spec)?;
         let attended = geometry.heads * geometry.value_dim;
-        let expansion =
-            expansion(backend, &attention, layer.weights.up.weights().layout(), tokens, phase)?;
-        let key = LatentScratchKey::new(&geometry, &attention, tokens, expansion.as_ref());
+        let expanded =
+            expansion(backend, &attention, layer.weights.up.weights().layout(), tokens, phase)?
+                .map(|expansion| -> Result<ExpandedExecution> {
+                    Ok(ExpandedExecution {
+                        expansion,
+                        segment_plans: LatentSegmentPlans::compile(&backend.inner.compiler, spec)?,
+                    })
+                })
+                .transpose()?;
+        let expansion_ref = expanded.as_ref().map(|expanded| &expanded.expansion);
+        let key = LatentScratchKey::new(&geometry, &attention, tokens, expansion_ref);
         let latent_scratch = backend.inner.latent_attention_scratch.acquire(key.clone(), || {
-            LatentScratch::new(backend, &key, &attention, expansion.as_ref())
+            LatentScratch::new(backend, &key, &attention, expansion_ref)
         })?;
         Ok(Self {
             backend: backend.clone(),
@@ -143,11 +160,7 @@ impl CudaLatentAttentionExecution {
                 &layer.weights.output,
             )?,
             latent_scratch,
-            segment_plans: expansion
-                .is_some()
-                .then(|| crate::kernels::LatentSegmentPlans::compile(&backend.inner.compiler, spec))
-                .transpose()?,
-            expansion,
+            expanded,
             absorption: LatentAbsorption::new(
                 &backend.inner.context,
                 &backend.inner.stream,
@@ -178,7 +191,7 @@ const EXPANSION_BYTES: usize = 512 << 20;
 fn expansion(
     backend: &CudaBackend,
     attention: &LatentAttention,
-    layout: crate::kernels::LatentUpLayout,
+    layout: LatentUpLayout,
     tokens: usize,
     phase: ExecutionPhase,
 ) -> Result<Option<LatentExpansion>> {
@@ -191,9 +204,9 @@ fn expansion(
     LatentExpansion::new(native, &backend.inner.stream, spec, layout, capacity)
 }
 
-fn bf16_buffer(tensor: &crate::CudaTensor) -> Result<&DeviceBuffer<bf16>> {
+fn bf16_buffer(tensor: &CudaTensor) -> Result<&DeviceBuffer<bf16>> {
     tensor.as_bf16().ok_or_else(|| Error::DTypeMismatch {
         name: tensor.name().into(),
-        expected: "BF16",
+        expected: BF16_DTYPE,
     })
 }

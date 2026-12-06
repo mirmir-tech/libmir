@@ -1,13 +1,18 @@
+use std::num::NonZeroUsize;
+
 use serde_json::Value;
 
 use super::{
-    QUERY_KEY_ROWS, QUERY_KEY_ROWS_INTERLEAVED, invalid, optional_f64, optional_string,
-    optional_usize,
+    QUERY_KEY_ROWS, QUERY_KEY_ROWS_INTERLEAVED, invalid, optional_bool, optional_f64,
+    optional_string, optional_usize, require_usize,
 };
 use crate::{
     error::Result,
     layout::{
-        decoder::{AttentionLayerType, StateSpaceHybridConfig},
+        decoder::{
+            AttentionLayerType, StateSpaceHybridConfig,
+            defaults::{Defaults, Router},
+        },
         metadata::{POSITION_KEYS, model_max_length},
     },
 };
@@ -122,17 +127,17 @@ pub(super) fn logits_divisor(decoder: &Value) -> Result<Option<f64>> {
 
 /// Tied embeddings, declared by the text decoder or its multimodal parent.
 pub(super) fn tie_word_embeddings(value: &Value, decoder: &Value) -> Result<bool> {
-    Ok(super::optional_bool(decoder, "tie_word_embeddings")?
-        .or(super::optional_bool(value, "tie_word_embeddings")?)
+    Ok(optional_bool(decoder, "tie_word_embeddings")?
+        .or(optional_bool(value, "tie_word_embeddings")?)
         .unwrap_or(false))
 }
 
 /// Llama 4's `interleave_moe_layer_step`: routed experts on every `step`-th
 /// layer.
-pub(super) fn routed_layer_step(decoder: &Value) -> Result<Option<std::num::NonZeroUsize>> {
+pub(super) fn routed_layer_step(decoder: &Value) -> Result<Option<NonZeroUsize>> {
     optional_usize(decoder, &["interleave_moe_layer_step"])?
         .map(|step| {
-            std::num::NonZeroUsize::new(step)
+            NonZeroUsize::new(step)
                 .ok_or_else(|| invalid("interleave_moe_layer_step must be positive"))
         })
         .transpose()
@@ -142,26 +147,23 @@ pub(super) fn routed_layer_step(decoder: &Value) -> Result<Option<std::num::NonZ
 /// the routed experts' `intermediate_size`.
 pub(super) fn shared_expert_intermediate_size(
     decoder: &Value,
-    defaults: &super::super::defaults::Defaults,
+    defaults: &Defaults,
 ) -> Result<Option<usize>> {
     if let Some(width) = optional_usize(decoder, &["shared_expert_intermediate_size"])? {
         return Ok(Some(width));
     }
-    Ok(if defaults.router == super::super::defaults::Router::SigmoidInputScaled {
-        Some(super::super::parse::require_usize(decoder, &["intermediate_size"])?)
+    Ok(if defaults.router == Router::SigmoidInputScaled {
+        Some(require_usize(decoder, &["intermediate_size"])?)
     } else {
         None
     })
 }
 
 /// Prediction modules of a decoder that is not a state-space hybrid.
-pub(super) fn prediction_depth(
-    decoder: &Value,
-    state_space: bool,
-) -> Result<Option<std::num::NonZeroUsize>> {
+pub(super) fn prediction_depth(decoder: &Value, state_space: bool) -> Result<Option<NonZeroUsize>> {
     if state_space {
         return Ok(None);
     }
     Ok(optional_usize(decoder, &["mtp_num_hidden_layers", "num_nextn_predict_layers"])?
-        .and_then(std::num::NonZeroUsize::new))
+        .and_then(NonZeroUsize::new))
 }

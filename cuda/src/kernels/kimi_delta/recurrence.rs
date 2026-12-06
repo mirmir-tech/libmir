@@ -2,11 +2,15 @@
 
 use mircuda::{DeviceBuffer, LaunchConfig, Stream, bf16};
 
-use super::{KimiDeltaKernels, KimiDeltaRecurrenceInputs, PREFILL_COLUMNS, RECURRENCE_WARPS};
+use super::{
+    KimiDeltaKernels, KimiDeltaRecurrenceInputs, PREFILL_COLUMNS, RECURRENCE_WARPS, WARP_SIZE,
+};
 use crate::{
     Error, Result,
     kernels::geometry::{narrow, product, require},
 };
+
+const MAX_NORM_THREADS: usize = 1024;
 
 impl KimiDeltaKernels {
     /// Advances `rows` states `[rows, heads, value_dim, key_dim]` by `tokens`
@@ -45,7 +49,7 @@ impl KimiDeltaKernels {
                 narrow(spec.value_dim.div_ceil(RECURRENCE_WARPS * columns))?,
                 narrow(spec.heads)?,
             ),
-            block: (32, narrow(RECURRENCE_WARPS)?, 1),
+            block: (narrow(WARP_SIZE)?, narrow(RECURRENCE_WARPS)?, 1),
             shared_memory_bytes: 0,
         };
         let arguments = (
@@ -79,13 +83,19 @@ impl KimiDeltaKernels {
         tokens: usize,
         epsilon: f32,
     ) -> Result<()> {
+        if tokens == 0 {
+            return Err(Error::InvalidDecoderKernel("empty Kimi Delta norm gate"));
+        }
+        if !epsilon.is_finite() || epsilon < 0.0 {
+            return Err(Error::InvalidDecoderKernel("invalid Kimi Delta norm epsilon"));
+        }
         let rows = product(tokens, self.spec.heads)?;
         let values = product(rows, self.spec.value_dim)?;
         require("Kimi Delta recurrent output", values, input.len())?;
         require("Kimi Delta output gate", values, gate.len())?;
         require("Kimi Delta output norm", self.spec.value_dim, weight.len())?;
         require("Kimi Delta gated output", values, output.len())?;
-        let threads = self.spec.value_dim.next_multiple_of(32).min(1024);
+        let threads = self.spec.value_dim.next_multiple_of(WARP_SIZE).min(MAX_NORM_THREADS);
         Ok(self.norm_gate.launch(
             stream,
             LaunchConfig {

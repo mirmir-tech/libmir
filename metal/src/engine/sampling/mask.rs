@@ -95,7 +95,7 @@ fn invalid(message: &str) -> super::super::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Array, MaskedSampling, Result, Stream, TokenAllowlist, additive_mask};
 
     #[test]
     fn expands_bits_and_rejects_padding() -> Result<()> {

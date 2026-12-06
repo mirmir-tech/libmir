@@ -52,6 +52,13 @@ extern "C" __global__ void libmir_cuda_kimi_delta_gates_bf16(
   }
 }
 
+__device__ __forceinline__ float kimi_delta_warp_sum(float value) {
+  for (int offset = 16; offset > 0; offset >>= 1) {
+    value += __shfl_down_sync(0xffffffffu, value, offset);
+  }
+  return value;
+}
+
 // One warp per (row, head, `value_slots` value columns); every lane keeps
 // `key_slots` key channels of those state rows in registers, and the keys,
 // queries and decays it loads once per token serve every column. `rows`
@@ -104,9 +111,7 @@ __device__ __forceinline__ void kimi_delta_recurrence(
         memory[column][slot] *= decays[slot];
         projection = fmaf(memory[column][slot], keys[slot], projection);
       }
-      for (int offset = 16; offset > 0; offset >>= 1) {
-        projection += __shfl_down_sync(0xffffffffu, projection, offset);
-      }
+      projection = kimi_delta_warp_sum(projection);
       const unsigned int value_index = value_base + column;
       const float target =
           value_index < value_dim ? __bfloat162float(value[value_row + value_index]) : 0.0f;
@@ -118,9 +123,7 @@ __device__ __forceinline__ void kimi_delta_recurrence(
         memory[column][slot] = fmaf(keys[slot], delta, memory[column][slot]);
         result = fmaf(memory[column][slot], queries[slot], result);
       }
-      for (int offset = 16; offset > 0; offset >>= 1) {
-        result += __shfl_down_sync(0xffffffffu, result, offset);
-      }
+      result = kimi_delta_warp_sum(result);
       if (lane == 0u && value_index < value_dim) {
         output[value_row + value_index] = __float2bfloat16_rn(result);
       }
@@ -167,13 +170,6 @@ LIBMIR_KIMI_DELTA_KERNEL(libmir_cuda_kimi_delta_recurrence_bf16, 1)
 LIBMIR_KIMI_DELTA_KERNEL(libmir_cuda_kimi_delta_recurrence_tiled_2_bf16, 2)
 #undef LIBMIR_KIMI_DELTA_KERNEL
 #undef LIBMIR_KIMI_DELTA_CASE
-
-__device__ __forceinline__ float kimi_delta_warp_sum(float value) {
-  for (int offset = 16; offset > 0; offset >>= 1) {
-    value += __shfl_down_sync(0xffffffffu, value, offset);
-  }
-  return value;
-}
 
 // The output RMSNorm(o) * weight * sigmoid(gate) of every `[columns]` head
 // row (`rows` = tokens * heads); the gate has the output's layout.

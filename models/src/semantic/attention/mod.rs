@@ -43,7 +43,10 @@ pub struct LatentAttentionSpec {
     pub value_head_dim: usize,
     /// RMS normalization of the query latent and of the key/value latent.
     pub latent_normalization: super::NormalizationSpec,
-    pub rotary_pairing: RotaryPairingSpec,
+    /// Pairing of rotary rows; absent when `position` is
+    /// `PositionEncodingSpec::None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotary_pairing: Option<RotaryPairingSpec>,
     pub scale: f64,
     /// Rotation of the `rope_head_dim` part; `None` for `NoPE` variants.
     pub position: PositionEncodingSpec,

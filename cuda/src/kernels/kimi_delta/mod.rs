@@ -62,6 +62,10 @@ cuda_export!(
 const RECURRENCE_WARPS: usize = 4;
 /// Value columns of one warp of the tiled (prefill) recurrence.
 const PREFILL_COLUMNS: usize = 2;
+const WARP_SIZE: usize = 32;
+const MAX_KEY_DIM: usize = 256;
+const ELEMENTWISE_THREADS: u32 = 256;
+const QKV_KEY_COPIES: usize = 2;
 
 /// Head geometry of one Kimi Delta Attention layer.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -124,8 +128,8 @@ impl KimiDeltaKernels {
     pub fn compile(compiler: &Compiler, spec: KimiDeltaSpec) -> Result<Self> {
         if spec.heads == 0
             || spec.key_dim == 0
-            || !spec.key_dim.is_multiple_of(32)
-            || spec.key_dim > 256
+            || !spec.key_dim.is_multiple_of(WARP_SIZE)
+            || spec.key_dim > MAX_KEY_DIM
             || spec.value_dim == 0
         {
             return Err(Error::InvalidDecoderKernel("invalid Kimi Delta Attention geometry"));
@@ -155,6 +159,9 @@ impl KimiDeltaKernels {
         mixed: &mut DeviceBuffer<bf16>,
         tokens: usize,
     ) -> Result<()> {
+        if tokens == 0 {
+            return Err(Error::InvalidDecoderKernel("empty Kimi Delta interleave"));
+        }
         let key_width = self.spec.channels()?;
         let value_width = product(self.spec.heads, self.spec.value_dim)?;
         let keys = product(tokens, key_width)?;
@@ -162,11 +169,14 @@ impl KimiDeltaKernels {
         require("Kimi Delta query projection", keys, query.len())?;
         require("Kimi Delta key projection", keys, key.len())?;
         require("Kimi Delta value projection", values, value.len())?;
-        let elements = product(tokens, 2 * key_width + value_width)?;
+        let row_width = product(QKV_KEY_COPIES, key_width)?
+            .checked_add(value_width)
+            .ok_or(Error::InvalidDecoderKernel("Kimi Delta interleave row overflow"))?;
+        let elements = product(tokens, row_width)?;
         require("Kimi Delta mixed projection", elements, mixed.len())?;
         Ok(self.interleave.launch(
             stream,
-            LaunchConfig::for_elements(elements, 256)?,
+            LaunchConfig::for_elements(elements, ELEMENTWISE_THREADS)?,
             (
                 query,
                 key,
@@ -188,6 +198,9 @@ impl KimiDeltaKernels {
         update: &mut DeviceBuffer<f32>,
         tokens: usize,
     ) -> Result<()> {
+        if tokens == 0 {
+            return Err(Error::InvalidDecoderKernel("empty Kimi Delta gates"));
+        }
         let channels = self.spec.channels()?;
         let decays = product(tokens, channels)?;
         let heads = product(tokens, self.spec.heads)?;
@@ -199,7 +212,7 @@ impl KimiDeltaKernels {
         require("Kimi Delta update", heads, update.len())?;
         Ok(self.gates.launch(
             stream,
-            LaunchConfig::for_elements(decays, 256)?,
+            LaunchConfig::for_elements(decays, ELEMENTWISE_THREADS)?,
             (
                 inputs.decay_projection,
                 inputs.beta,

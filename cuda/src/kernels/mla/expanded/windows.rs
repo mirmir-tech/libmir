@@ -8,8 +8,8 @@
 use std::{iter::once, ops::Range};
 
 use mircuda::{
-    CompileOptions, Compiler, DeviceBuffer, LaunchConfig, Stream, TypedKernel, bf16, cuda_export,
-    cuda_kernel_file,
+    CompileOptions, Compiler, DeviceBuffer, FmhaCausalWindow, FmhaPagedMask, LaunchConfig, Stream,
+    TypedKernel, bf16, cuda_export, cuda_kernel_file,
 };
 
 use super::{
@@ -27,12 +27,8 @@ use crate::{
     },
 };
 
-const STARTS_THREADS: u32 = 32;
 const MERGE_WARP_ALIGNMENT: usize = 32;
 const MERGE_MAX_THREADS: usize = 256;
-const QUERY_STARTS_RANGE: Range<usize> = 0..2;
-const CONTEXTS_RANGE: Range<usize> = 2..3;
-const CONTEXT_STARTS_RANGE: Range<usize> = 3..5;
 
 cuda_export!(
     pub(super) WindowMergeKernel = "libmir_cuda_latent_window_merge_bf16"(
@@ -74,17 +70,10 @@ pub struct LatentContextWindows {
     pub last: Range<usize>,
 }
 
-/// How the queries see one window's keys.
-#[derive(Clone, Copy, Debug)]
-enum WindowMask {
-    Unmasked,
-    Causal,
-}
-
 impl LatentContextWindows {
-    fn masked(&self) -> impl Iterator<Item = (Range<usize>, WindowMask)> + '_ {
-        let earlier = self.earlier.iter().map(|keys| (keys.clone(), WindowMask::Unmasked));
-        earlier.chain(once((self.last.clone(), WindowMask::Causal)))
+    fn masked(&self) -> impl Iterator<Item = (Range<usize>, FmhaPagedMask)> + '_ {
+        let earlier = self.earlier.iter().map(|keys| (keys.clone(), FmhaPagedMask::Unmasked));
+        earlier.chain(once((self.last.clone(), FmhaPagedMask::Causal(FmhaCausalWindow::Full))))
     }
 }
 
@@ -162,21 +151,8 @@ impl LatentAttention {
         let queries = buffers.queries.slice(0..elements)?;
         for (index, (window, mask)) in windows.masked().enumerate() {
             let keys = window.len();
-            let config = LaunchConfig {
-                grid: (1, 1, 1),
-                block: (STARTS_THREADS, 1, 1),
-                shared_memory_bytes: 0,
-            };
-            self.expanded.starts.launch(
-                stream,
-                config,
-                (&mut buffers.starts, narrow(tokens)?, narrow(keys)?),
-            )?;
-            let [query_starts, contexts, context_starts] = [
-                buffers.starts.slice(QUERY_STARTS_RANGE)?,
-                buffers.starts.slice(CONTEXTS_RANGE)?,
-                buffers.starts.slice(CONTEXT_STARTS_RANGE)?,
-            ];
+            let [query_starts, contexts, context_starts] =
+                self.launch_single_starts(stream, buffers, tokens, keys)?;
             let first_block = window.start / spec.block_size;
             let needed_blocks = keys.div_ceil(spec.block_size);
             if first_block.saturating_add(needed_blocks) > block_tables.len() {
@@ -190,21 +166,26 @@ impl LatentAttention {
                 (buffers.keys.reinterpret::<u8>()?, buffers.values.reinterpret::<u8>()?);
             let mut attended = buffers.output.as_ref().unwrap_or(output).slice(0..elements)?;
             let blocks = keys.div_ceil(CONTEXT_ROWS);
-            let attention = &expansion.attention;
-            let statistics = &mut buffers.statistics;
-            let scale = layer.softmax_scale;
-            match mask {
-                WindowMask::Causal => attention.execute_paged_varlen(
-                    stream, &queries, &key_pages, &value_pages, &mut attended, &query_starts,
-                    &contexts, &context_starts, &buffers.table, statistics, 1, tokens, tokens,
-                    keys, blocks, CONTEXT_ROWS, scale,
-                )?,
-                WindowMask::Unmasked => attention.execute_paged_varlen_unmasked(
-                    stream, &queries, &key_pages, &value_pages, &mut attended, &query_starts,
-                    &contexts, &context_starts, &buffers.table, statistics, 1, tokens, tokens,
-                    keys, blocks, CONTEXT_ROWS, scale,
-                )?,
-            }
+            expansion.attention.execute_paged_varlen_masked(
+                stream,
+                &queries,
+                &key_pages,
+                &value_pages,
+                &mut attended,
+                &query_starts,
+                &contexts,
+                &context_starts,
+                &buffers.table,
+                &mut buffers.statistics,
+                1,
+                tokens,
+                tokens,
+                keys,
+                blocks,
+                CONTEXT_ROWS,
+                mask,
+                layer.softmax_scale,
+            )?;
             expansion.window_kernels.merge.launch(
                 stream,
                 LaunchConfig {

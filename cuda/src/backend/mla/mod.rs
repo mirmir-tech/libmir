@@ -21,7 +21,8 @@ use self::weights::LatentWeights;
 use super::state_space_hybrid::NormedFeedForward;
 use crate::{
     CudaBackend, CudaTensorSet, Error, ExecutionPhase, PagedKvCache, Result,
-    backend::feed_forward::LayerNormConfig, kernels::LatentAttentionSpec,
+    backend::feed_forward::{self, LayerNormConfig},
+    kernels::LatentAttentionSpec,
 };
 
 /// Geometry and constants shared by every execution of a layer.
@@ -109,7 +110,18 @@ impl CudaLatentAttentionLayer {
             },
         )?;
         let rotary = rotary::load(backend, &latent.position, latent.rope_head_dim)?;
-        let epsilon: f32 = decoder.rms_norm_eps.to_string().parse()?;
+        let rotary_pairing = match (rotary.as_ref(), latent.rotary_pairing) {
+            (Some(_), Some(RotaryPairingSpec::Interleaved)) => Some(RotaryPairing::Interleaved),
+            (Some(_), Some(RotaryPairingSpec::Halves)) => Some(RotaryPairing::Halves),
+            (Some(_), None) => {
+                return Err(Error::UnsupportedDecoderLayer(
+                    "rotary latent attention is missing rotary pairing".into(),
+                ));
+            },
+            (None, _) => None,
+        };
+        #[allow(clippy::cast_possible_truncation)]
+        let epsilon = decoder.rms_norm_eps as f32;
         #[allow(clippy::cast_possible_truncation)]
         let geometry = LatentGeometry {
             heads: latent.query_heads,
@@ -118,10 +130,7 @@ impl CudaLatentAttentionLayer {
             rope_dim: latent.rope_head_dim,
             nope_dim: latent.nope_head_dim,
             value_dim: latent.value_head_dim,
-            rotary_pairing: rotary.as_ref().map(|_| match latent.rotary_pairing {
-                RotaryPairingSpec::Interleaved => RotaryPairing::Interleaved,
-                RotaryPairingSpec::Halves => RotaryPairing::Halves,
-            }),
+            rotary_pairing,
             latent_epsilon: latent.latent_normalization.epsilon as f32,
             softmax_scale: latent.scale as f32,
             temperature: latent.query_temperature,
@@ -131,7 +140,7 @@ impl CudaLatentAttentionLayer {
                 .get(&bindings.post_attention_norm.source)
                 .cloned()
                 .ok_or_else(|| Error::MissingTensor(bindings.post_attention_norm.source.clone()))?,
-            block: crate::backend::feed_forward::load(
+            block: feed_forward::load(
                 backend,
                 decoder.hidden_size,
                 tensors,

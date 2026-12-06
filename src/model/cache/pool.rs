@@ -153,7 +153,7 @@ fn independent(target: BackendTarget, config: CacheConfig) -> CacheAssignment {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Arc, BackendTarget, CacheConfig, KvCachePools, ModelMemoryEstimate};
 
     #[test]
     fn compatible_metal_models_share_logical_blocks() {

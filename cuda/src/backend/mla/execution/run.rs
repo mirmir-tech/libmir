@@ -5,13 +5,15 @@ use mircuda::{DeviceBuffer, bf16};
 
 use super::{
     super::{LatentScratch, weights::QueryWeights},
-    CudaLatentAttentionExecution, LatentQuery, Placement, Query, bf16_buffer,
+    CudaLatentAttentionExecution, ExpandedExecution, LatentQuery, Placement, Query, bf16_buffer,
 };
 use crate::{
-    Error, PagedKvCache, Result,
+    CudaBackend, Error, PagedKvCache, Result,
     kernels::{
-        LatentAttentionInputs, LatentAttentionLayer, LatentCacheView, LatentExpandedRow,
-        LatentExpansion, LatentRotary, LatentSegment, LatentSegmentedLaunch, latent_segments,
+        LatentAbsorption, LatentAttention, LatentAttentionInputs, LatentAttentionLayer,
+        LatentAttentionWorkspace, LatentCacheView, LatentExpandedRow, LatentExpandedRows,
+        LatentExpansion, LatentExpansionBuffers, LatentRotary, LatentSegment,
+        LatentSegmentedLaunch, latent_segments,
     },
 };
 
@@ -85,46 +87,80 @@ impl CudaLatentAttentionExecution {
             slot_mapping: placement.slot_mapping,
             query_sequences: placement.sequences,
         };
-        // Sequences whose queries repay expanding their contexts attend
-        // expanded: at once where the contexts fit the expansion, long
-        // sequences window by window; the rest stays absorbed.
-        match (placement.expanded, &mut self.expansion, expansion_buffers) {
-            (Some(rows), Some(expansion), Some(buffers))
-                if repays(rows.rows()) && expansion.admits(buffers, rows.rows()) =>
-            {
-                let scratch = (workspace, buffers);
-                self.attention.execute_expanded(
-                    &stream, expansion, &layer, cache, inputs, rows, scratch, attended,
-                )?;
-            },
-            (Some(rows), Some(expansion), Some(buffers))
-                if let Some(plans) = &mut self.segment_plans
-                    && let Some(segments) =
-                        segments_for(expansion, self.attention.spec().block_size, rows.rows()) =>
-            {
-                let launch = LatentSegmentedLaunch {
-                    context: &self.backend.inner.context,
-                    stream: &stream,
-                    attention: &self.attention,
-                    layer: &layer,
-                    rows: rows.rows(),
-                    inputs,
-                };
-                let scratch = (workspace, buffers);
-                launch.execute(&segments, plans, expansion, cache, scratch, attended)?;
-            },
-            _ => self.attention.execute(
-                &stream,
-                &mut self.absorption,
-                &layer,
-                cache,
-                inputs,
-                workspace,
-                attended,
-            )?,
-        }
+        attend(
+            (&self.backend, &self.attention, &mut self.absorption, &mut self.expanded),
+            &layer,
+            cache,
+            inputs,
+            placement.expanded,
+            (workspace, expansion_buffers.as_mut()),
+            attended,
+        )?;
         self.output.execute(attended, &mut scratch.attention)?;
         self.tail.execute(input, scratch, output)
+    }
+}
+
+fn attend(
+    (backend, attention, absorption, expanded_execution): (
+        &CudaBackend,
+        &LatentAttention,
+        &mut LatentAbsorption,
+        &mut Option<ExpandedExecution>,
+    ),
+    layer: &LatentAttentionLayer<'_>,
+    cache: LatentCacheView<'_>,
+    inputs: LatentAttentionInputs<'_>,
+    expanded_rows: Option<LatentExpandedRows<'_>>,
+    (workspace, expansion_buffers): (
+        &mut LatentAttentionWorkspace,
+        Option<&mut LatentExpansionBuffers>,
+    ),
+    attended: &mut DeviceBuffer<bf16>,
+) -> Result<()> {
+    let stream = backend.inner.stream.clone();
+    // Sequences whose queries repay expanding their contexts attend
+    // expanded: at once where the contexts fit the expansion, long
+    // sequences window by window; the rest stays absorbed.
+    match (expanded_rows, expanded_execution, expansion_buffers) {
+        (Some(rows), Some(expanded), Some(buffers))
+            if repays(rows.rows()) && expanded.expansion.admits(buffers, rows.rows()) =>
+        {
+            let scratch = (workspace, buffers);
+            attention.execute_expanded(
+                &stream,
+                &mut expanded.expansion,
+                layer,
+                cache,
+                inputs,
+                rows,
+                scratch,
+                attended,
+            )
+        },
+        (Some(rows), Some(expanded), Some(buffers))
+            if let Some(segments) =
+                segments_for(&expanded.expansion, attention.spec().block_size, rows.rows()) =>
+        {
+            let launch = LatentSegmentedLaunch {
+                context: &backend.inner.context,
+                stream: &stream,
+                attention,
+                layer,
+                rows: rows.rows(),
+                inputs,
+            };
+            let scratch = (workspace, buffers);
+            launch.execute(
+                &segments,
+                &mut expanded.segment_plans,
+                &mut expanded.expansion,
+                cache,
+                scratch,
+                attended,
+            )
+        },
+        _ => attention.execute(&stream, absorption, layer, cache, inputs, workspace, attended),
     }
 }
 
