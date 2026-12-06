@@ -11,6 +11,7 @@ mod output;
 #[cfg(test)]
 mod tests;
 
+pub(in crate::backend) use dense::few_row_vector;
 pub use dense::{DenseExecution, DensePlan, DensePlanRequest, DenseRole};
 pub use moe::{MoeExecution, MoePlan, MoePlanRequest, MoeQuantization};
 pub use output::{OutputHeadExecution, OutputHeadPlan, OutputHeadPlanRequest};

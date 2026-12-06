@@ -46,7 +46,7 @@ impl Candidate {
                     request.input_features,
                 )?,
             )?),
-            DenseExecution::Vector if request.tokens == 1 => {
+            DenseExecution::Vector => {
                 vector(context, stream, request, DenseVectorKernel::BlockPerRow)?
             },
             DenseExecution::RowGroupVector if request.tokens == 1 => {
@@ -64,9 +64,7 @@ impl Candidate {
                     request.input_features,
                 )?,
             )?),
-            DenseExecution::Vector
-            | DenseExecution::RowGroupVector
-            | DenseExecution::SplitKVector { .. } => {
+            DenseExecution::RowGroupVector | DenseExecution::SplitKVector { .. } => {
                 return Err(Error::InvalidExecutionPlan("BF16 vector tuning requires one token"));
             },
             DenseExecution::BlockFp8Vector | DenseExecution::Fp8Int4Vector => {
@@ -86,7 +84,8 @@ fn vector(
     kernel: DenseVectorKernel,
 ) -> Result<Plan> {
     let spec = DenseVectorSpec::new(request.output_features, request.input_features)?
-        .with_kernel(kernel)?;
+        .with_kernel(kernel)?
+        .with_tokens(request.tokens)?;
     Ok(Plan::Vector(DenseVectorPlan::new(context, stream, spec)?))
 }
 
@@ -107,9 +106,13 @@ impl Plan {
 }
 
 /// Executions the tuner measures; one-token requests add every vector
-/// kernel the width admits, with split-K slice counts sized to the device.
+/// kernel the width admits, with split-K slice counts sized to the device,
+/// and a few rows the block-per-row kernel that reads each weight row once.
 pub(super) fn candidates(request: DensePlanRequest, multiprocessors: u32) -> Vec<DenseExecution> {
     let mut executions = vec![DenseExecution::Matrix, DenseExecution::CublasLt];
+    if crate::backend::planning::few_row_vector(request) {
+        executions.push(DenseExecution::Vector);
+    }
     if request.tokens == 1 {
         if request.input_features.is_multiple_of(8) {
             executions.push(DenseExecution::Vector);
