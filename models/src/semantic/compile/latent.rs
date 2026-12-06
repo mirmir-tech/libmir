@@ -68,11 +68,19 @@ fn mixer(
     index: usize,
     norm: NormalizationSpec,
 ) -> Result<MixerSpec> {
-    if decoder.layer_type(index) != AttentionLayerType::Latent {
-        return Err(invalid("latent decoders mixing other attention layers are not supported"));
+    match decoder.layer_type(index) {
+        AttentionLayerType::Latent => {},
+        // Kimi Linear interleaves latent attention with Kimi Delta Attention.
+        AttentionLayerType::Linear => return super::linear_mixer(decoder),
+        _ => {
+            return Err(invalid(
+                "latent decoders mixing softmax or state-space layers are not supported",
+            ));
+        },
     }
     let attention = &latent.attention;
     let position = match rotary(decoder, index) {
+        _ if attention.rotary_pairing.is_none() => PositionEncodingSpec::None,
         // The rotary part always rotates completely; `partial_rotary_factor`
         // describes ordinary heads, not the latent's rope dimensions.
         PositionEncodingSpec::Rotary(rotary) => {
@@ -91,9 +99,10 @@ fn mixer(
         rope_head_dim: attention.rope_head_dim,
         value_head_dim: attention.value_head_dim,
         latent_normalization: norm,
+        // Unrotated rows pair up nowhere; the spec's position says so.
         rotary_pairing: match attention.rotary_pairing {
-            RotaryPairing::Interleaved => RotaryPairingSpec::Interleaved,
-            RotaryPairing::Halves => RotaryPairingSpec::Halves,
+            Some(RotaryPairing::Interleaved) | None => RotaryPairingSpec::Interleaved,
+            Some(RotaryPairing::Halves) => RotaryPairingSpec::Halves,
         },
         scale: attention.scale,
         position,

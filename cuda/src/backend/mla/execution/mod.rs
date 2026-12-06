@@ -1,6 +1,8 @@
 mod packed;
 mod run;
 mod session;
+#[cfg(test)]
+mod tests;
 
 use mircuda::{DeviceBuffer, bf16};
 
@@ -32,6 +34,8 @@ pub struct CudaLatentAttentionExecution {
     output: CheckpointProjection,
     attention: LatentAttention,
     absorption: LatentAbsorption,
+    /// Plans of a split launch's absorbed rows.
+    segment_plans: Option<crate::kernels::LatentSegmentPlans>,
     /// Expanded prefill attention, for prefill plans of enough rows.
     expansion: Option<LatentExpansion>,
     /// Buffers shared by every latent layer of this shape.
@@ -139,6 +143,10 @@ impl CudaLatentAttentionExecution {
                 &layer.weights.output,
             )?,
             latent_scratch,
+            segment_plans: expansion
+                .is_some()
+                .then(|| crate::kernels::LatentSegmentPlans::compile(&backend.inner.compiler, spec))
+                .transpose()?,
             expansion,
             absorption: LatentAbsorption::new(
                 &backend.inner.context,
@@ -179,7 +187,8 @@ fn expansion(
     }
     let spec = attention.spec();
     let capacity = EXPANSION_BYTES / LatentExpansion::buffer_bytes(spec, 1, (0, 0)).max(1);
-    LatentExpansion::new(&backend.inner.context, &backend.inner.stream, spec, layout, capacity)
+    let native = (&backend.inner.context, backend.inner.compiler.as_ref());
+    LatentExpansion::new(native, &backend.inner.stream, spec, layout, capacity)
 }
 
 fn bf16_buffer(tensor: &crate::CudaTensor) -> Result<&DeviceBuffer<bf16>> {

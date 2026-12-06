@@ -438,16 +438,20 @@ extern "C" __global__ void libmir_cuda_selected_dense_dispatch_prefix(
 extern "C" __global__ void libmir_cuda_selected_dense_dispatch_scatter(
     const unsigned int* selected, const unsigned int* offsets,
     unsigned int* cursors, unsigned int* assignments_out,
-    unsigned int* experts_out, unsigned int assignments,
-    unsigned int experts) {
+    unsigned int* experts_out, unsigned int* rows_out,
+    unsigned int assignments, unsigned int experts) {
   const unsigned int assignment = blockIdx.x * blockDim.x + threadIdx.x;
   if (assignment >= assignments) return;
   const unsigned int expert = selected[assignment];
-  if (expert >= experts) return;
+  if (expert >= experts) {
+    rows_out[assignment] = 0xffffffffu;
+    return;
+  }
   const unsigned int target =
       offsets[expert] + atomicAdd(cursors + expert, 1u);
   assignments_out[target] = assignment;
   experts_out[target] = expert;
+  rows_out[assignment] = target;
 }
 
 extern "C" __global__ void libmir_cuda_selected_dense_gated_expert_major_bf16(
@@ -628,19 +632,26 @@ extern "C" __global__ void libmir_cuda_selected_dense_activate_compact_bf16(
       dense_activate(gate, up, activation, alpha, limit, up_shift));
 }
 
-extern "C" __global__ void libmir_cuda_selected_dense_route_compact_bf16(
-    const unsigned short* input, const unsigned int* assignments,
-    const unsigned short* routing, float* partial, unsigned int features,
-    unsigned int routes) {
-  const unsigned long long index =
-      static_cast<unsigned long long>(blockIdx.x) * blockDim.x + threadIdx.x;
-  const unsigned long long elements =
-      static_cast<unsigned long long>(routes) * features;
-  if (index >= elements) return;
-  const unsigned int route = index / features;
-  const unsigned int column = index - static_cast<unsigned long long>(route) * features;
-  const unsigned int assignment = assignments[route];
-  partial[static_cast<unsigned long long>(assignment) * features + column] =
-      dense_bf16_to_float(input[index]) *
-      dense_bf16_to_float(routing[assignment]);
+// One block row per token: its selected experts' compact outputs weighed
+// by their routing and summed in selection order, as the FP32 partials of
+// the token-major reduction were; an assignment without an expert adds 0.
+extern "C" __global__ void libmir_cuda_selected_dense_route_finalize_bf16(
+    const unsigned short* input, const unsigned int* rows,
+    const unsigned short* routing, unsigned short* output,
+    unsigned int features, unsigned int selected_count) {
+  const unsigned int column = blockIdx.x * blockDim.x + threadIdx.x;
+  const unsigned int token = blockIdx.y;
+  if (column >= features) return;
+  const unsigned int first = token * selected_count;
+  float total = 0.0f;
+  for (unsigned int slot = 0u; slot < selected_count; ++slot) {
+    const unsigned int row = rows[first + slot];
+    const float value = row == 0xffffffffu
+        ? 0.0f
+        : dense_bf16_to_float(
+              input[static_cast<unsigned long long>(row) * features + column]);
+    total += __fmul_rn(value, dense_bf16_to_float(routing[first + slot]));
+  }
+  output[static_cast<unsigned long long>(token) * features + column] =
+      dense_float_to_bf16(total);
 }

@@ -26,9 +26,9 @@ fn injects_reasoning_exit_once_after_a_cycle() -> Result<()> {
     let mut metrics = GenerationMetricsRecorder::new();
     let mut sampler = Sampler::new(SamplerConfig::default())?;
     let output = output(77);
-    assert_eq!(recovery.choose(&mut metrics, &output, &[], &mut sampler)?, 91);
-    assert_eq!(recovery.choose(&mut metrics, &output, &[], &mut sampler)?, 92);
-    assert_eq!(recovery.choose(&mut metrics, &output, &[], &mut sampler)?, 77);
+    assert_eq!(recovery.choose(&mut metrics, &output, &[], &[], &mut sampler)?, 91);
+    assert_eq!(recovery.choose(&mut metrics, &output, &[], &[], &mut sampler)?, 92);
+    assert_eq!(recovery.choose(&mut metrics, &output, &[], &[], &mut sampler)?, 77);
     let metrics = metrics.snapshot(runtime::kv::CacheStats::default());
     assert_eq!(metrics.tokens.reasoning_exits, 1);
     assert_eq!(metrics.tokens.reasoning_exit_tokens, 2);
@@ -75,7 +75,7 @@ fn constrained_tool_phase_disables_pending_exit_and_history_recovery() -> Result
         assert_eq!(recovery.sampling(SamplingLogits::None), SamplingLogits::None);
         let mut metrics = GenerationMetricsRecorder::new();
         let mut sampler = Sampler::new(SamplerConfig::default())?;
-        assert_eq!(recovery.choose(&mut metrics, &output(77), &[], &mut sampler)?, 77);
+        assert_eq!(recovery.choose(&mut metrics, &output(77), &[], &[], &mut sampler)?, 77);
     }
     Ok(())
 }

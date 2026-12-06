@@ -23,7 +23,7 @@ fn fills_every_column_past_the_projected_ones() -> Result<()> {
             rope_dim,
             nope_dim,
             value_dim,
-            rotary_pairing: RotaryPairing::Halves,
+            rotary_pairing: Some(RotaryPairing::Halves),
             block_size: 16,
             max_queries: 1,
             splits: 1,

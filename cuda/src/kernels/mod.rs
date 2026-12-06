@@ -25,6 +25,7 @@ mod gated_delta;
 mod geometry;
 mod ggml;
 mod gptq;
+mod kimi_delta;
 mod latent_moe;
 mod linear_fp8;
 mod logit_shaping;
@@ -102,6 +103,10 @@ pub use ggml::{
     GgmlRouteCombine, GgmlRowPlacement, GgmlScaledRows, GgmlSelections, GgmlSpec,
 };
 pub use gptq::{GptqLaunch, GptqLinear, GptqSpec};
+pub use kimi_delta::{
+    KimiDeltaChunked, KimiDeltaChunkedInputs, KimiDeltaChunkedScratch, KimiDeltaGateInputs,
+    KimiDeltaKernels, KimiDeltaRecurrenceInputs, KimiDeltaSpec,
+};
 pub use latent_moe::{ReluSquaredBf16, SigmoidRouter, SigmoidRouterOutputs, SigmoidRouterSpec};
 pub use linear_fp8::{BlockFp8LinearKernels, BlockFp8LinearSpec};
 pub(crate) use logit_shaping::{LogitShaping, LogitShapingBf16};
@@ -112,8 +117,9 @@ pub use mamba2::{
 pub use mla::{
     LatentAbsorption, LatentAttention, LatentAttentionInputs, LatentAttentionLayer,
     LatentAttentionSpec, LatentAttentionWorkspace, LatentCacheView, LatentExpandedMetadata,
-    LatentExpandedRow, LatentExpandedRows, LatentExpansion, LatentExpansionBuffers, LatentUpLayout,
-    LatentUpWeights,
+    LatentExpandedRow, LatentExpandedRows, LatentExpansion, LatentExpansionBuffers, LatentRotary,
+    LatentSegment, LatentSegmentPlans, LatentSegmentedLaunch, LatentUpLayout, LatentUpWeights,
+    latent_segments,
 };
 pub use mrope::{Mrope, MropeSpec};
 pub use mxfp4::{

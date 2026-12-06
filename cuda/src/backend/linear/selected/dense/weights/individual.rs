@@ -1,48 +1,66 @@
-use mircuda::{DeviceBuffer, bf16};
-use models::weights::{
-    BindingTransform, ExpertProjectionRole, RoutedExpertBindings, TensorStorage,
+use std::{
+    fs::File,
+    io::{Read, Seek, SeekFrom},
 };
 
-use super::{DenseGateUpWeights, DenseProjectionWeight, required, validate};
+use mircuda::{DeviceBuffer, PinnedBuffer, bf16};
+use models::weights::{
+    BindingTransform, DenseDType, ExpertProjectionRole, RoutedExpertBindings, TensorBinding,
+    TensorCatalog, TensorDType, TensorStorage,
+};
+
+use super::{DenseExpertWeights, DenseGateUpWeights, DenseProjectionWeight, validate};
 use crate::{
     CudaBackend, CudaTensor, CudaTensorSet, Error, Result, kernels::DenseExpertInterleave,
+    tensor::release_file_cache,
 };
 
+/// Where per-expert tensors come from: the uploaded set, or, for those the
+/// upload left on disk, the checkpoint itself.
+type ExpertSource<'a> = (&'a CudaTensorSet, Option<&'a TensorCatalog>);
+
+impl DenseExpertWeights {
+    /// [`Self::load`], with per-expert BF16 tensors the upload left on disk
+    /// read from `catalog` straight into their banks, so the per-expert
+    /// tensors and the banks are never resident together.
+    pub(in crate::backend) fn load_streamed(
+        backend: &CudaBackend,
+        (tensors, catalog): (&CudaTensorSet, &TensorCatalog),
+        bindings: RoutedExpertBindings<'_>,
+        experts: usize,
+        hidden: usize,
+        intermediate: usize,
+    ) -> Result<Self> {
+        let RoutedExpertBindings::Individual { .. } = bindings else {
+            return Self::load(backend, tensors, bindings, experts, hidden, intermediate);
+        };
+        let source = (tensors, Some(catalog));
+        let (gate_up, down) = stack(backend, source, bindings, experts, hidden, intermediate)?;
+        Ok(Self {
+            gate_up,
+            down,
+            experts,
+            hidden,
+            intermediate,
+        })
+    }
+}
+
 /// Checkpoints with one tensor per expert and projection (Hugging Face
-/// Qwen3-MoE) stack into `[experts, out, in]` banks at load; gate and up
-/// interleave into one fused bank for the tensor-core expert GEMM.
+/// Qwen3-MoE, Kimi Linear) stack into `[experts, out, in]` banks at load;
+/// gate and up interleave into one fused bank for the tensor-core expert
+/// GEMM.
 pub(super) fn stack(
     backend: &CudaBackend,
-    tensors: &CudaTensorSet,
+    source: ExpertSource<'_>,
     bindings: RoutedExpertBindings<'_>,
     experts: usize,
     hidden: usize,
     intermediate: usize,
 ) -> Result<(DenseGateUpWeights, DenseProjectionWeight)> {
-    let gate = bank(
-        backend,
-        tensors,
-        bindings,
-        ExpertProjectionRole::Gate,
-        experts,
-        [intermediate, hidden],
-    )?;
-    let up = bank(
-        backend,
-        tensors,
-        bindings,
-        ExpertProjectionRole::Up,
-        experts,
-        [intermediate, hidden],
-    )?;
-    let down = bank(
-        backend,
-        tensors,
-        bindings,
-        ExpertProjectionRole::Down,
-        experts,
-        [hidden, intermediate],
-    )?;
+    let bank = |projection, shape| bank(backend, source, bindings, projection, experts, shape);
+    let gate = bank(ExpertProjectionRole::Gate, [intermediate, hidden])?;
+    let up = bank(ExpertProjectionRole::Up, [intermediate, hidden])?;
     let mut fused = backend.inner.pool.allocate(&backend.inner.stream, gate.len() * 2)?;
     DenseExpertInterleave::compile(&backend.inner.compiler)?.execute(
         &backend.inner.stream,
@@ -52,6 +70,9 @@ pub(super) fn stack(
         experts * intermediate,
         hidden,
     )?;
+    // The separate banks return to the pool before the next one is read.
+    drop((gate, up));
+    let down = bank(ExpertProjectionRole::Down, [hidden, intermediate])?;
     let plain = |name: &str, shape, weight| DenseProjectionWeight {
         weight: CudaTensor::from_bf16(name.into(), shape, weight),
         bias: None,
@@ -72,7 +93,7 @@ pub(super) fn stack(
 
 fn bank(
     backend: &CudaBackend,
-    tensors: &CudaTensorSet,
+    (tensors, catalog): ExpertSource<'_>,
     bindings: RoutedExpertBindings<'_>,
     projection: ExpertProjectionRole,
     experts: usize,
@@ -86,7 +107,10 @@ fn bank(
         )));
     }
     let matrix = output * input;
-    let mut bank = backend.inner.pool.allocate(&backend.inner.stream, experts * matrix)?;
+    let stream = &backend.inner.stream;
+    let mut bank = backend.inner.pool.allocate(stream, experts * matrix)?;
+    // Two stagings alternate, so reading one expert overlaps copying the last.
+    let mut stagings: [Option<PinnedBuffer<bf16>>; 2] = [None, None];
     for (expert, binding) in parts.into_iter().enumerate() {
         if !matches!(binding.storage, TensorStorage::Dense { bias: None, .. })
             || binding.transforms.contains(&BindingTransform::Transpose)
@@ -96,16 +120,61 @@ fn bank(
                 binding.source
             )));
         }
-        let tensor = required(tensors, &binding.source)?;
-        validate(&tensor, &[output, input])?;
-        let source = tensor.as_bf16().ok_or_else(|| Error::DTypeMismatch {
-            name: binding.source.clone(),
-            expected: "BF16",
-        })?;
-        backend
-            .inner
-            .stream
-            .copy_device_range(source, 0..matrix, &mut bank, expert * matrix)?;
+        let target = expert * matrix;
+        if let Some(tensor) = tensors.get(&binding.source) {
+            validate(tensor, &[output, input])?;
+            let source = tensor.as_bf16().ok_or_else(|| Error::DTypeMismatch {
+                name: binding.source.clone(),
+                expected: "BF16",
+            })?;
+            stream.copy_device_range(source, 0..matrix, &mut bank, target)?;
+            continue;
+        }
+        let catalog = catalog.ok_or_else(|| Error::MissingTensor(binding.source.clone()))?;
+        let staging = match &mut stagings[expert % 2] {
+            Some(staging) => staging,
+            empty => empty.insert(backend.inner.context.allocate_pinned::<bf16>(matrix)?),
+        };
+        read_expert(catalog, binding, [output, input], staging)?;
+        stream.copy_to_device(staging, &mut bank.slice(target..target + matrix)?)?;
     }
+    // The stagings must outlive their copies.
+    stream.synchronize()?;
     Ok(bank)
+}
+
+/// Reads one BF16 `[output, input]` expert matrix from its checkpoint file
+/// into `staging`, waiting for the staging's previous copy first.
+fn read_expert(
+    catalog: &TensorCatalog,
+    binding: &TensorBinding,
+    shape: [usize; 2],
+    staging: &mut PinnedBuffer<bf16>,
+) -> Result<()> {
+    let info = catalog
+        .get(&binding.source)
+        .ok_or_else(|| Error::MissingTensor(binding.source.clone()))?;
+    if info.dtype != TensorDType::Dense(DenseDType::Bf16) || info.shape != shape {
+        return Err(Error::InvalidQuantizedTensor {
+            name: binding.source.clone(),
+            expected: shape.to_vec(),
+            actual: info.shape.clone(),
+        });
+    }
+    let (offset, length) = (info.payload_start()?, info.payload_bytes()?);
+    let mut file = File::open(&info.file)?;
+    file.seek(SeekFrom::Start(offset))?;
+    staging.with_bytes_mut(|bytes| {
+        if bytes.len() == length {
+            file.read_exact(bytes).map_err(Error::from)
+        } else {
+            Err(Error::InvalidTensorSize {
+                name: binding.source.clone(),
+                expected: bytes.len(),
+                actual: length,
+            })
+        }
+    })??;
+    release_file_cache(&file, offset, length);
+    Ok(())
 }

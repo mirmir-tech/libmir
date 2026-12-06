@@ -210,6 +210,7 @@ fn pending(
             cache_checkpoints: Vec::new(),
             block_table: BlockTable::with_block_size(16),
             block_moves: Vec::new(),
+            freed_blocks: Vec::new(),
             cached_tokens,
             generation_tokens: None,
             sampling_logits: SamplingLogits::None,

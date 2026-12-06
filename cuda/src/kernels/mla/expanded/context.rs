@@ -2,9 +2,7 @@
 
 use mircuda::{CublasGemmOffsets, DeviceBuffer, LaunchConfig, Stream};
 
-use super::{
-    CONTEXT_ROWS, LatentExpandedRow, LatentExpansion, LatentExpansionBuffers, execute::linear,
-};
+use super::{CONTEXT_ROWS, LatentExpansion, LatentExpansionBuffers, execute::linear};
 use crate::{
     Result,
     kernels::{
@@ -16,6 +14,25 @@ use crate::{
     },
 };
 
+/// The context lengths of one expansion: the longest, and the pages of
+/// `CONTEXT_ROWS` rows they fill together.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ExpandedExtent {
+    pub(super) longest: usize,
+    pub(super) pages: usize,
+}
+
+impl ExpandedExtent {
+    pub(super) fn of(contexts: impl IntoIterator<Item = usize>) -> Self {
+        contexts
+            .into_iter()
+            .fold(Self { longest: 0, pages: 0 }, |extent, context| Self {
+                longest: extent.longest.max(context),
+                pages: extent.pages + context.div_ceil(CONTEXT_ROWS),
+            })
+    }
+}
+
 impl LatentAttention {
     /// Lays the sequences out in pages, gathers their cache rows and
     /// expands them into every head's keys and values.
@@ -25,16 +42,14 @@ impl LatentAttention {
         expansion: &mut LatentExpansion,
         layer: &LatentAttentionLayer<'_>,
         (pages, block_tables, table_stride): (&DeviceBuffer<u8>, &DeviceBuffer<u32>, usize),
-        (rows, contexts): (&[LatentExpandedRow], &DeviceBuffer<u32>),
+        (extent, sequences, contexts): (ExpandedExtent, usize, &DeviceBuffer<u32>),
         buffers: &mut LatentExpansionBuffers,
     ) -> Result<()> {
         let spec = self.spec;
         let kernels = &self.expanded;
-        let longest = rows.iter().map(|row| row.context()).max().unwrap_or(0);
-        let stride = longest.div_ceil(CONTEXT_ROWS);
-        let padded = rows.iter().map(|row| row.context().div_ceil(CONTEXT_ROWS)).sum::<usize>()
-            * CONTEXT_ROWS;
-        let sequences = narrow(rows.len())?;
+        let stride = extent.longest.div_ceil(CONTEXT_ROWS);
+        let padded = extent.pages * CONTEXT_ROWS;
+        let sequences = narrow(sequences)?;
         let config = LaunchConfig {
             grid: (1, 1, 1),
             block: (256, 1, 1),

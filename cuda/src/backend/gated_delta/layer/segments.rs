@@ -4,14 +4,14 @@ use crate::{Error, Result};
 /// Consecutive tokens of one row that reach the recurrence in one launch. A
 /// row with an armed checkpoint runs as two segments over the same state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct RowSegment {
-    pub(super) row: usize,
-    pub(super) offset: usize,
-    pub(super) count: usize,
-    pub(super) checkpoint: bool,
+pub(in crate::backend::gated_delta) struct RowSegment {
+    pub(in crate::backend::gated_delta) row: usize,
+    pub(in crate::backend::gated_delta) offset: usize,
+    pub(in crate::backend::gated_delta) count: usize,
+    pub(in crate::backend::gated_delta) checkpoint: bool,
 }
 
-pub(super) fn row_segments(
+pub(in crate::backend::gated_delta) fn row_segments(
     states: &[&mut CudaGatedDeltaState],
     counts: &[usize],
 ) -> Result<Vec<RowSegment>> {

@@ -20,7 +20,10 @@ use tokenizer::tokenizer_info;
 
 use crate::{
     MetalConfig, MetalProgressEvent,
-    engine::{ModelTensors, Stream, configure_recommended_wired_limit, memory_stats},
+    engine::{
+        ModelTensors, Stream, bound_allocator_cache, configure_recommended_wired_limit,
+        memory_stats,
+    },
     native::{
         error::{Error, Result},
         prefix::PrefixCache,
@@ -115,6 +118,7 @@ impl LoadedModel {
         let tensor_count = tensors.len();
         let stream = Stream::new_gpu_with_config_and_pool(config, paged_arenas)?;
         let _configured_wired_limit = configure_recommended_wired_limit()?;
+        bound_allocator_cache()?;
         let execution = match &task_plan {
             TaskExecutionPlan::Embedding { decoder, task, tensors: tensor_layout } => {
                 if task.pooling != models::execution::PoolingMode::LastToken || !task.normalize {

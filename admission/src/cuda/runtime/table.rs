@@ -112,8 +112,11 @@ pub(super) fn capabilities(runtime: CudaDecoderRuntime) -> Operations {
                 .concat(),
             )
         },
+        // Latent attention, alone or between Kimi Delta Attention layers
+        // (Kimi Linear); the CUDA lowering refuses Gated DeltaNet beside
+        // latent layers.
         CudaDecoderRuntime::LatentAttention => none
-            .layers([MixerKind::Latent], &[Block::Dense, Block::SharedRouted])
+            .layers([MixerKind::Latent, MixerKind::Linear], &[Block::Dense, Block::SharedRouted])
             .activations(Dense, &[SwiGlu])
             .activations(Expert, &[SwiGlu])
             .activations(Shared, &[SwiGlu])

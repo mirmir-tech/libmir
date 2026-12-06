@@ -114,6 +114,7 @@ fn prefill_and_decode(
         cache_checkpoints: checkpoints.to_vec(),
         block_table,
         block_moves: Vec::new(),
+        freed_blocks: Vec::new(),
         cached_tokens,
         generation_tokens: None,
         sampling_logits: SamplingLogits::Full,

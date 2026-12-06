@@ -36,6 +36,20 @@ pub enum KvResidency {
     /// blocks than live requests: storage stays within twice what live
     /// requests needed.
     OnDemand,
+    /// Every block has address space from the start and takes memory once
+    /// written (Metal's sparse arenas): placement and residency follow
+    /// [`Self::OnDemand`], but free blocks between runs cost nothing, so every
+    /// new run leaves room for the one before it.
+    Mapped,
+}
+
+impl KvResidency {
+    /// Whether storage follows the blocks written rather than existing
+    /// whole from the start.
+    #[must_use]
+    pub const fn on_demand(self) -> bool {
+        matches!(self, Self::OnDemand | Self::Mapped)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]

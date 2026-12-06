@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 use super::HybridLinearMoeModel;
 
 mod history;
+mod kimi;
 use crate::engine::{Array, ModelTensors, Result, Stream, lowering};
 
 #[test]

@@ -15,7 +15,10 @@ float memory[VALUES_PER_THREAD];
 for (int item = 0; item < VALUES_PER_THREAD; ++item) {
   memory[item] = float(input_state[VALUES_PER_THREAD * key_index + item]);
 }
-auto decay_at = decay + batch * STEPS * HV + value_head;
+// A decay per key channel (`[B, STEPS, HV, DK]`, Kimi Delta Attention) or
+// one per head (`[B, STEPS, HV]`, Gated DeltaNet).
+constexpr int DECAY_WIDTH = CHANNEL_DECAY ? DK : 1;
+auto decay_at = decay + (batch * STEPS * HV + value_head) * DECAY_WIDTH;
 auto update_at = update + batch * STEPS * HV + value_head;
 for (uint time = 0; time < STEPS; ++time) {
   float decay_value = decay_at[0];
@@ -23,7 +26,7 @@ for (uint time = 0; time < STEPS; ++time) {
   float projection = 0.0f;
   for (int item = 0; item < VALUES_PER_THREAD; ++item) {
     auto dimension = VALUES_PER_THREAD * key_index + item;
-    memory[item] *= decay_value;
+    memory[item] *= CHANNEL_DECAY ? decay_at[dimension] : decay_value;
     projection += memory[item] * float(key_at[dimension]);
   }
   projection = simd_sum(projection);
@@ -42,7 +45,7 @@ for (uint time = 0; time < STEPS; ++time) {
   key_at += HK * DK;
   value_at += HV * DV;
   output += HV * DV;
-  decay_at += HV;
+  decay_at += HV * DECAY_WIDTH;
   update_at += HV;
   // A trail keeps the state after every step, `[STEPS, B * HV, DV, DK]`.
   if (TRAIL) {

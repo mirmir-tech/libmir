@@ -48,10 +48,12 @@ impl LatentQuery {
     }
 }
 
-/// `W_UK` as `[heads, nope, rank]` and `W_UVᵀ` as `[heads, rank, value]`.
+/// `W_UK` as `[heads, nope, rank]` and as `[heads, rank, nope]`, and `W_UVᵀ`
+/// as `[heads, rank, value]`.
 #[derive(Debug)]
 pub(super) struct LatentUp {
     pub(super) key: Array,
+    pub(super) key_rows: Array,
     pub(super) value: Array,
 }
 
@@ -91,11 +93,18 @@ impl LatentUp {
             ),
         };
         let key = contiguous(&key, stream)?;
+        let key_rows = contiguous(&key.transpose(&[0, 2, 1], stream)?, stream)?;
         let value = contiguous(&value_up.transpose(&[0, 2, 1], stream)?, stream)?;
-        for array in [&key, &value] {
+        for array in [&key, &key_rows, &value] {
             array.async_eval(stream)?;
         }
-        Ok(Self { key, value })
+        Ok(Self { key, key_rows, value })
+    }
+
+    /// Cached latents `[.., 1, tokens, rank]` as every head's content keys,
+    /// `[.., heads, tokens, nope]`.
+    pub(super) fn expand_keys(&self, latent: &Array, stream: &Stream) -> Result<Array> {
+        latent.astype_like(&self.key_rows, stream)?.matmul(&self.key_rows, stream)
     }
 
     /// `q_nope [.., heads, sequence, nope]` absorbed into latent space.

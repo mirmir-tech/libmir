@@ -1,0 +1,91 @@
+{
+  "_generation": {
+    "batch": 1,
+    "chunk_size": 64,
+    "compute_capability": [
+      12,
+      1
+    ],
+    "device": "NVIDIA GB10",
+    "dtype": "bfloat16",
+    "gate_dtype": "float32",
+    "generator_sha256": "f6c847b86768dbae92655c5f45f6eb08d6abb7d1b6a82755a68893dec80dbffc",
+    "head_dim": 128,
+    "heads": 32,
+    "operation": "chunk_kda_with_fused_gate",
+    "state_dtype": "float32",
+    "tokens": 8192,
+    "torch_version": "2.13.0+cu130",
+    "vllm_version": "0.31.0"
+  },
+  "gate": {
+    "architecture": "sm121",
+    "hash": "811ba43e8c201d638996d912880e379983963b47808f11487cd5d0a2c6445ab0",
+    "selected": [],
+    "shared_memory_bytes": 24576,
+    "stages": 3,
+    "symbol": "kda_gate_cumsum_fwd_kernel",
+    "triton_version": "3.7.1",
+    "warps": 4
+  },
+  "h": {
+    "architecture": "sm121",
+    "hash": "6f178a85fdd6c4e7c7e7fa0097cf4c33f702e36bf45f010a76a0b14bdb3ab512",
+    "selected": [],
+    "shared_memory_bytes": 98304,
+    "stages": 3,
+    "symbol": "chunk_gated_delta_rule_fwd_kernel_h_blockdim64",
+    "triton_version": "3.7.1",
+    "warps": 4
+  },
+  "kkt_inter": {
+    "architecture": "sm121",
+    "hash": "9d57d0190221ff50395065e3a3ddf406cd5d6862762562b430bb3a63626f12b2",
+    "selected": [],
+    "shared_memory_bytes": 33280,
+    "stages": 3,
+    "symbol": "chunk_kda_scaled_dot_kkt_fwd_kernel_intra_sub_inter",
+    "triton_version": "3.7.1",
+    "warps": 2
+  },
+  "kkt_intra": {
+    "architecture": "sm121",
+    "hash": "b3d980e5e64812f6c5b654b1c63d5e7105387181e5209eb4538ea093d83d2df3",
+    "selected": [],
+    "shared_memory_bytes": 64,
+    "stages": 3,
+    "symbol": "chunk_kda_scaled_dot_kkt_fwd_kernel_intra_sub_intra",
+    "triton_version": "3.7.1",
+    "warps": 8
+  },
+  "o": {
+    "architecture": "sm121",
+    "hash": "ff96ffe17ecd3754bf710c40ca77bdb2d5635198d3f6c2cdd02b984b43f84c94",
+    "selected": [],
+    "shared_memory_bytes": 24576,
+    "stages": 3,
+    "symbol": "chunk_gla_fwd_kernel_o",
+    "triton_version": "3.7.1",
+    "warps": 4
+  },
+  "solve64": {
+    "architecture": "sm121",
+    "hash": "b71a3a3adce9017c889c5855674d47365ad311f2683cf8607b9beaa31b2f8cb3",
+    "selected": [],
+    "shared_memory_bytes": 10240,
+    "stages": 4,
+    "symbol": "merge_16x16_to_64x64_inverse_kernel",
+    "triton_version": "3.7.1",
+    "warps": 2
+  },
+  "uw": {
+    "architecture": "sm121",
+    "hash": "329a3b95ae59ff370e11c5bdc3a9af28ad13982b2f3cc1a3dde7f37514ce6798",
+    "selected": [],
+    "shared_memory_bytes": 86016,
+    "stages": 4,
+    "symbol": "recompute_w_u_fwd_kernel",
+    "triton_version": "3.7.1",
+    "warps": 4
+  }
+}

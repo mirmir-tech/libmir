@@ -42,17 +42,20 @@ fn linear(output: i32, input: i32, seed: u32, stream: &Stream) -> Result<BoundLi
 
 fn layer(stream: &Stream) -> Result<LatentAttention> {
     let wavelengths = Array::from_f32(&[1.0, 100.0], &[2])?;
+    let key = array(&[HEADS, NOPE, RANK], 3)?;
+    let key_rows = key.transpose(&[0, 2, 1], stream)?;
     Ok(LatentAttention {
         query: LatentQuery::Direct(linear(HEADS * (NOPE + ROPE), HIDDEN, 1, stream)?),
         key_value_down: linear(RANK + ROPE, HIDDEN, 2, stream)?,
         key_value_norm: NormWeight::from_weight(Array::from_f32(&[1.0; 8], &[RANK])?),
         up: LatentUp {
-            key: array(&[HEADS, NOPE, RANK], 3)?,
+            key,
+            key_rows,
             value: array(&[HEADS, RANK, VALUE], 4)?,
         },
         output: linear(HIDDEN, HEADS * VALUE, 5, stream)?,
         rotary: LatentRotary {
-            wavelengths,
+            wavelengths: Some(wavelengths),
             dimensions: ROPE,
             traditional: true,
             factor: 1.0,
@@ -133,6 +136,31 @@ fn absorbed_prefill_and_decode_match_expanded_attention() -> Result<()> {
     assert_eq!(actual.len(), expected.len());
     for (index, (actual, expected)) in actual.iter().zip(&expected).enumerate() {
         assert!((actual - expected).abs() <= 1.0e-4, "{index}: {actual} != {expected}");
+    }
+    Ok(())
+}
+
+/// Query blocks attend as one call does: causally over a longer history,
+/// whose last keys the block's queries are, and without a mask.
+#[test]
+fn query_blocks_attend_as_one_call() -> Result<()> {
+    let stream = Stream::new_gpu()?;
+    let layer = layer(&stream)?;
+    let (sequence, tokens) = (160, 224);
+    let queries = array(&[1, HEADS, sequence, 6], 11)?;
+    let keys = array(&[1, HEADS, tokens, 6], 12)?;
+    let values = array(&[1, HEADS, tokens, VALUE], 13)?;
+    for mask in [mirtal::AttentionMask::Causal, mirtal::AttentionMask::None] {
+        let whole = layer.attend(&queries, &keys, &values, mask, &stream)?.to_vec_f32(&stream)?;
+        // Room for 64 queries' scores: three blocks of 64, 64 and 32.
+        let budget = 64 * usize::try_from(HEADS * tokens)? * size_of::<f32>();
+        let blocks = layer
+            .attend_blocks(&queries, &keys, &values, mask, budget, &stream)?
+            .to_vec_f32(&stream)?;
+        assert_eq!(whole.len(), blocks.len());
+        for (left, right) in whole.iter().zip(&blocks) {
+            assert!((left - right).abs() < 1e-4, "{left} vs {right}");
+        }
     }
     Ok(())
 }

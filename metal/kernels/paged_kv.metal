@@ -125,3 +125,31 @@ kernel void NAME( \
 
 PAGE_COPY_KERNEL(mirmir_page_copy_16, ushort)
 PAGE_COPY_KERNEL(mirmir_page_copy_32, uint)
+
+// Copies whole pages of every head from source blocks to target blocks of
+// one arena, writing the arena in place. Sources and targets are disjoint.
+struct PageMoveParameters {
+  uint moves;
+  uint kv_heads;
+  uint page_capacity;
+  uint page_words;
+};
+
+#define PAGE_MOVE_KERNEL(NAME, TYPE) \
+kernel void NAME( \
+    const device uint* sources [[buffer(0)]], \
+    const device uint* targets [[buffer(1)]], \
+    device TYPE* pages [[buffer(2)]], \
+    constant PageMoveParameters& p [[buffer(3)]], \
+    uint index [[thread_position_in_grid]]) { \
+  uint word = index % p.page_words; \
+  uint rest = index / p.page_words; \
+  uint move = rest % p.moves; \
+  uint head = rest / p.moves; \
+  ulong row = ulong(head) * p.page_capacity; \
+  pages[(row + targets[move]) * p.page_words + word] = \
+      pages[(row + sources[move]) * p.page_words + word]; \
+}
+
+PAGE_MOVE_KERNEL(mirmir_page_move_16, ushort)
+PAGE_MOVE_KERNEL(mirmir_page_move_32, uint)

@@ -8,6 +8,8 @@ use crate::error::{ModelsError, Result};
 
 mod feed_forward;
 pub(in crate::weights::binding) use feed_forward::feed_forward;
+mod kimi;
+pub use kimi::KimiDeltaBindings;
 mod latent;
 mod mixed;
 pub(super) mod moe;
@@ -27,6 +29,7 @@ pub struct HybridDecoderLayerBindings<'a> {
 #[derive(Debug, Clone, Copy)]
 pub enum HybridMixerBindings<'a> {
     Linear(LinearAttentionBindings<'a>),
+    KimiDelta(KimiDeltaBindings<'a>),
     Softmax(GatedSoftmaxBindings<'a>),
 }
 
@@ -93,6 +96,7 @@ impl<'a> HybridMixerBindings<'a> {
     fn bindings(self) -> Vec<&'a TensorBinding> {
         match self {
             Self::Linear(value) => value.bindings().to_vec(),
+            Self::KimiDelta(value) => value.bindings().to_vec(),
             Self::Softmax(value) => value.bindings().to_vec(),
         }
     }
@@ -124,6 +128,11 @@ impl<'a> SharedRoutedFeedForwardBindings<'a> {
 }
 
 fn mixer(plan: &WeightBindingPlan, slot: LayerSlot) -> Result<HybridMixerBindings<'_>> {
+    // Kimi Delta Attention also projects queries as softmax attention does;
+    // its own convolutions tell it apart.
+    if optional_linear(plan, slot, LinearAttentionTensorRole::QueryConvolution).is_some() {
+        return kimi::bindings(plan, slot).map(HybridMixerBindings::KimiDelta);
+    }
     let linear = optional_linear(plan, slot, LinearAttentionTensorRole::QkvProjection).is_some();
     let softmax = optional_attention(plan, slot, AttentionProjectionRole::Query).is_some();
     match (linear, softmax) {

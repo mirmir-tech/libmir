@@ -196,3 +196,21 @@ fn a_long_run_leaves_room_for_the_one_before_it() -> Result<()> {
     assert_eq!(short.blocks(), [BlockId(34), BlockId(35)]);
     Ok(())
 }
+
+/// Mapped storage leaves room after every run, short ones included, as free
+/// blocks between runs take no memory.
+#[test]
+fn mapped_storage_leaves_room_after_short_runs() -> Result<()> {
+    let config = CacheConfig {
+        block_size: 16,
+        block_count: 64,
+        dtype: KvCacheDType::Auto,
+    };
+    let mut cache = KvCache::with_residency(config, KvResidency::Mapped);
+    let first = cache.allocate_blocks(8)?;
+    let second = cache.allocate_blocks(8)?;
+    assert_eq!(second.blocks().first(), Some(&BlockId(9)));
+    let continued = cache.allocate_blocks_after(1, first.blocks().last().copied())?;
+    assert_eq!(continued.blocks(), [BlockId(8)]);
+    Ok(())
+}

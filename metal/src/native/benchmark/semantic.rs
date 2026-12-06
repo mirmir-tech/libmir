@@ -131,6 +131,7 @@ pub(super) fn start(
                     cache_checkpoints: Vec::new(),
                     block_table: BlockTable::with_block_size(16),
                     block_moves: Vec::new(),
+                    freed_blocks: Vec::new(),
                     cached_tokens: 0,
                     generation_tokens: None,
                     sampling_logits: SamplingLogits::None,

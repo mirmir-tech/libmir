@@ -1,8 +1,8 @@
 use mircuda::{DeviceBuffer, bf16};
 
+use super::{LinearMixer, mixer::LinearMixerExecution};
 use crate::{
-    CudaAffineGatedDeltaExecution, CudaAffineGatedDeltaLayer, CudaBackend, CudaGatedDeltaState,
-    CudaTensor, Error, ExecutionPhase, Result,
+    CudaBackend, CudaGatedDeltaState, CudaTensor, Error, ExecutionPhase, Result,
     backend::{
         feed_forward::{FeedForward, FeedForwardExecution, LayerNormConfig},
         layer_scratch::SharedLayerScratch,
@@ -13,7 +13,7 @@ use crate::{
 #[derive(Debug)]
 pub struct CudaAffineGatedDeltaMoeExecution {
     backend: CudaBackend,
-    attention: CudaAffineGatedDeltaExecution,
+    attention: LinearMixerExecution,
     moe: FeedForwardExecution,
     input_norm: ShiftedRmsNorm,
     post_attention_norm: ShiftedRmsNorm,
@@ -28,7 +28,7 @@ impl CudaAffineGatedDeltaMoeExecution {
     pub(super) fn new(
         backend: &CudaBackend,
         config: LayerNormConfig,
-        attention: &CudaAffineGatedDeltaLayer,
+        attention: &LinearMixer,
         moe: &FeedForward,
         input_norm_weight: &CudaTensor,
         post_attention_norm_weight: &CudaTensor,

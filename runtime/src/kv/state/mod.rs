@@ -19,6 +19,7 @@ pub struct KvSessionState {
     /// Cached blocks the last prefill allocation moved out of the table's
     /// way, for the backend to copy before the prefill writes.
     block_moves: Vec<BlockMove>,
+    freed_blocks: Vec<BlockId>,
 }
 
 #[derive(Debug, Clone)]
@@ -81,6 +82,7 @@ impl KvSessionState {
             last_hash: None,
             prefix_cacheable: true,
             block_moves: Vec::new(),
+            freed_blocks: Vec::new(),
         }
     }
 
@@ -88,6 +90,11 @@ impl KvSessionState {
     /// backend copies before that prefill writes its blocks.
     pub fn take_block_moves(&mut self) -> Vec<BlockMove> {
         std::mem::take(&mut self.block_moves)
+    }
+
+    /// Blocks freed across the cache since the last prefill allocation.
+    pub fn take_freed_blocks(&mut self) -> Vec<BlockId> {
+        std::mem::take(&mut self.freed_blocks)
     }
 
     pub fn append_decode(

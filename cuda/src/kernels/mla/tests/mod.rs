@@ -3,6 +3,8 @@ mod fill;
 mod fixture;
 mod reference;
 mod timing;
+mod unrotated;
+mod windows;
 
 use std::ops::Range;
 
@@ -27,7 +29,7 @@ const MAX_BLOCKS: usize = 20;
 /// sixteen run the tensor-core kernel.
 const fn spec(
     heads: usize,
-    rotary_pairing: RotaryPairing,
+    rotary_pairing: Option<RotaryPairing>,
     max_queries: usize,
     splits: usize,
 ) -> LatentAttentionSpec {
@@ -52,8 +54,9 @@ struct Scenario {
     rope_scale: f32,
     temperature: Option<QueryTemperature>,
     layout: LatentUpLayout,
-    /// Launches of one sequence each run expanded attention.
-    expanded: bool,
+    /// The context tokens expanded attention holds, where launches run it;
+    /// one sequence over a longer context runs in windows.
+    expansion: Option<usize>,
 }
 
 #[test]
@@ -63,13 +66,13 @@ fn prefill_then_decode_matches_expanded_attention() -> Result<()> {
     // consecutive tokens, thirty-two the two head groups of one token.
     for (heads, splits) in [(10, 3), (32, 3), (10, 1), (16, 1), (32, 1)] {
         run(&Scenario {
-            spec: spec(heads, RotaryPairing::Interleaved, 76, splits),
+            spec: spec(heads, Some(RotaryPairing::Interleaved), 76, splits),
             lengths: vec![77],
             launches: vec![vec![(0, 0..76)], vec![(0, 76..77)]],
             rope_scale: 1.0,
             temperature: None,
             layout: LatentUpLayout::Fused,
-            expanded: false,
+            expansion: None,
         })?;
     }
     Ok(())
@@ -79,7 +82,7 @@ fn prefill_then_decode_matches_expanded_attention() -> Result<()> {
 fn chunked_batch_matches_expanded_attention() -> Result<()> {
     for heads in [10, 16] {
         run(&Scenario {
-            spec: spec(heads, RotaryPairing::Halves, 20, 1),
+            spec: spec(heads, Some(RotaryPairing::Halves), 20, 1),
             lengths: vec![25, 9],
             launches: vec![vec![(0, 0..20)], vec![(0, 20..25), (1, 0..9)]],
             rope_scale: 0.8,
@@ -90,7 +93,7 @@ fn chunked_batch_matches_expanded_attention() -> Result<()> {
                 offset: 0,
             }),
             layout: LatentUpLayout::Split,
-            expanded: false,
+            expansion: None,
         })?;
     }
     Ok(())
@@ -124,15 +127,14 @@ fn run(scenario: &Scenario) -> Result<()> {
             LatentUpLayout::Fused => LatentUpWeights::Fused(&key_value_up),
             LatentUpLayout::Split => LatentUpWeights::Split { key: &key_up, value: &value_up },
         },
-        inverse_frequencies: &inverse_frequencies,
+        rotary: model.rotary(&inverse_frequencies),
         epsilon: model.epsilon,
-        rope_scale: model.rope_scale,
         softmax_scale: model.softmax_scale,
         temperature: model.temperature,
     };
     let mut expansion = scenario
-        .expanded
-        .then(|| expanded::Expansion::new(&runtime, spec, scenario.layout))
+        .expansion
+        .map(|capacity| expanded::Expansion::new(&runtime, spec, scenario.layout, capacity))
         .transpose()?;
     for launch in &scenario.launches {
         let tokens = launch

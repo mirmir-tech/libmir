@@ -70,10 +70,13 @@ fn layer_resolves(
             .mixed_decoder_layer(index)
             .ok()
             .and_then(|layer| mixed(layer.feed_forward)),
+        // Latent attention, or Kimi Delta Attention between latent layers.
         MetalDecoderRuntime::LatentAttention => bindings
             .latent_decoder_layer(index)
             .ok()
-            .and_then(|layer| mixed(layer.feed_forward)),
+            .map(|layer| layer.feed_forward)
+            .or_else(|| bindings.mixed_decoder_layer(index).ok().map(|layer| layer.feed_forward))
+            .and_then(mixed),
         MetalDecoderRuntime::ClampedRouted => {
             bindings.routed_decoder_layer(index).ok().map(|layer| layer.experts)
         },

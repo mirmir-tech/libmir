@@ -17,6 +17,18 @@ pub struct LinearAttentionConfig {
     pub key_head_dim: usize,
     pub value_head_dim: usize,
     pub layout: LinearAttentionLayout,
+    pub kind: LinearAttentionKind,
+}
+
+/// The delta rule of a model's linear-attention layers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinearAttentionKind {
+    /// Gated `DeltaNet` (`linear_conv_kernel_dim` and its siblings).
+    GatedDelta,
+    /// Kimi Delta Attention (Kimi Linear's `linear_attn_config`): equal key
+    /// and value heads of one width, which its gate projections share as
+    /// their rank.
+    KimiDelta,
 }
 
 /// How the stored `DeltaNet` tensors relate to the Hugging Face modules.
@@ -34,6 +46,8 @@ pub enum LinearAttentionLayout {
 /// The `config.json` key GGUF imports write for llama.cpp's layout.
 pub const LINEAR_ATTENTION_LAYOUT: &str = "mir_linear_attention_layout";
 pub const LINEAR_ATTENTION_LAYOUT_LLAMA_CPP: &str = "llama_cpp";
+/// Kimi Linear's nested linear-attention configuration.
+pub(super) const KIMI_LINEAR_ATTENTION: &str = "linear_attn_config";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RotaryEmbeddingLayout {
@@ -43,6 +57,19 @@ pub enum RotaryEmbeddingLayout {
 }
 
 pub(super) fn linear_attention(value: &Value) -> Result<Option<LinearAttentionConfig>> {
+    if let Some(kimi) = value.get(KIMI_LINEAR_ATTENTION) {
+        let heads = require_usize(kimi, &["num_heads"])?;
+        let head_dim = require_usize(kimi, &["head_dim"])?;
+        return Ok(Some(LinearAttentionConfig {
+            convolution_kernel_size: require_usize(kimi, &["short_conv_kernel_size"])?,
+            key_heads: heads,
+            value_heads: heads,
+            key_head_dim: head_dim,
+            value_head_dim: head_dim,
+            layout: LinearAttentionLayout::Checkpoint,
+            kind: LinearAttentionKind::KimiDelta,
+        }));
+    }
     let Some(convolution_kernel_size) = optional_usize(value, &["linear_conv_kernel_dim"])? else {
         return Ok(None);
     };
@@ -59,6 +86,7 @@ pub(super) fn linear_attention(value: &Value) -> Result<Option<LinearAttentionCo
                 return Err(invalid(format!("unknown {LINEAR_ATTENTION_LAYOUT} `{other}`")));
             },
         },
+        kind: LinearAttentionKind::GatedDelta,
     }))
 }
 

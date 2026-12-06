@@ -8,6 +8,7 @@ use mircuda::{DeviceBuffer, bf16};
 use super::{CudaGatedDeltaState, GatedDeltaInputs, GatedDeltaStateConfig, channels};
 use crate::{CudaBackend, Error, Result, kernels::GatedDeltaKernelInputs};
 
+mod channel;
 mod kernels;
 use kernels::BatchKernels;
 

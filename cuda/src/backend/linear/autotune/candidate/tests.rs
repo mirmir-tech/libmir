@@ -39,8 +39,14 @@ fn decode_measures_both_vector_kernels_the_width_admits() {
     let odd = candidates(DensePlanRequest { input_features: 2_050, ..request }, 48);
     assert!(!odd.contains(&DenseExecution::Vector));
     assert!(odd.contains(&DenseExecution::RowGroupVector));
-    let prefill = candidates(DensePlanRequest { tokens: 2, ..request }, 48);
-    assert!(vectors.iter().all(|execution| !prefill.contains(execution)));
+    let rows = candidates(DensePlanRequest { tokens: 2, ..request }, 48);
+    assert!(rows.contains(&DenseExecution::Vector));
+    assert!(!rows.contains(&DenseExecution::RowGroupVector));
+    let many = DensePlanRequest {
+        tokens: mircuda::DENSE_VECTOR_MAX_TOKENS + 1,
+        ..request
+    };
+    assert!(vectors.iter().all(|execution| !candidates(many, 48).contains(execution)));
 }
 
 #[test]

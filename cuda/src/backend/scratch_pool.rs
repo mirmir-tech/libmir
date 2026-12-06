@@ -27,6 +27,12 @@ impl<S> SharedScratch<S> {
         Self(Arc::clone(&self.0))
     }
 
+    /// Whether both handles hold one scratch.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn shares(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Held for the whole execution of one layer; the next layer waits.
     pub(super) fn lock(&self) -> Result<MutexGuard<'_, S>> {
         self.0

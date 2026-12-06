@@ -13,17 +13,18 @@ mod expanded;
 mod kernels;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
+mod validate;
 
 pub use absorb::{LatentAbsorption, LatentUpLayout, LatentUpWeights};
-pub use execute::{LatentAttentionInputs, LatentAttentionLayer, LatentCacheView};
+pub use execute::{LatentAttentionInputs, LatentAttentionLayer, LatentCacheView, LatentRotary};
 pub use expanded::{
     LatentExpandedMetadata, LatentExpandedRow, LatentExpandedRows, LatentExpansion,
-    LatentExpansionBuffers,
+    LatentExpansionBuffers, LatentSegment, LatentSegmentPlans, LatentSegmentedLaunch,
+    latent_segments,
 };
 use kernels::{
     ExpandedKernels, HEADS_PER_BLOCK, LatentMergeKernel, LatentMmaKernel, LatentMmaPairKernel,
-    LatentPrepareKernel, LatentSplit, MMA_GROUPS, MMA_HEADS, MMA_SHARED_LIMIT, MMA_THREADS,
-    mma_shared,
+    LatentPrepare, LatentSplit, MMA_GROUPS, MMA_HEADS, MMA_SHARED_LIMIT, MMA_THREADS, mma_shared,
 };
 use mircuda::{
     CompileOptions, Compiler, DeviceBuffer, MemoryPool, Stream, TypedKernel, bf16, cuda_kernel_file,
@@ -42,7 +43,9 @@ pub struct LatentAttentionSpec {
     pub rope_dim: usize,
     pub nope_dim: usize,
     pub value_dim: usize,
-    pub rotary_pairing: RotaryPairing,
+    /// How the rope part's rows pair up to rotate; `None` when it never
+    /// rotates (Kimi Linear's `mla_use_nope`).
+    pub rotary_pairing: Option<RotaryPairing>,
     pub block_size: usize,
     /// Query tokens one launch may carry.
     pub max_queries: usize,
@@ -85,6 +88,13 @@ impl LatentAttentionSpec {
         }
     }
 
+    /// Splits of `tokens` queries: until about a hundred blocks run at once;
+    /// prefill has enough query tokens without splitting.
+    #[must_use]
+    pub(crate) fn splits(heads: usize, tokens: usize) -> usize {
+        (96 / (heads.div_ceil(8) * tokens).max(1)).clamp(1, 32)
+    }
+
     /// Whether the tensor-core kernels serve this geometry: whole groups of
     /// sixteen heads, a row split into four 16-column quarters (as the kernel
     /// source's `#if` requires), and two key tiles with every group's score
@@ -100,7 +110,7 @@ impl LatentAttentionSpec {
 /// Compiled latent attention kernels for one [`LatentAttentionSpec`].
 #[derive(Clone, Debug)]
 pub struct LatentAttention {
-    prepare: TypedKernel<LatentPrepareKernel>,
+    prepare: LatentPrepare,
     split: LatentSplit,
     merge: TypedKernel<LatentMergeKernel>,
     expanded: ExpandedKernels,
@@ -115,8 +125,12 @@ impl LatentAttention {
             format!("-DLIBMIR_LATENT_RANK={}", spec.latent_rank),
             format!("-DLIBMIR_LATENT_ROPE={}", spec.rope_dim),
         ];
-        if spec.rotary_pairing == RotaryPairing::Interleaved {
-            extra_options.push("-DLIBMIR_LATENT_INTERLEAVED=1".into());
+        match spec.rotary_pairing {
+            Some(RotaryPairing::Interleaved) => {
+                extra_options.push("-DLIBMIR_LATENT_INTERLEAVED=1".into());
+            },
+            Some(RotaryPairing::Halves) => {},
+            None => extra_options.push("-DLIBMIR_LATENT_UNROTATED=1".into()),
         }
         let options = CompileOptions {
             extra_options,
@@ -125,7 +139,10 @@ impl LatentAttention {
         let source = cuda_kernel_file!("../../../kernels/latent_attention_bf16.cu");
         let module = compiler.compile(source, &options)?;
         Ok(Self {
-            prepare: module.kernel()?,
+            prepare: match spec.rotary_pairing {
+                Some(_) => LatentPrepare::Rotated(module.kernel()?),
+                None => LatentPrepare::Unrotated(module.kernel()?),
+            },
             split: if !spec.tensor_cores() {
                 LatentSplit::Warp(module.kernel()?)
             } else if spec.splits == 1 {
@@ -155,6 +172,13 @@ impl LatentAttention {
         self.spec
     }
 
+    /// These split kernels over `splits` partitions of every query's tokens.
+    pub(super) fn with_splits(&self, splits: usize) -> Self {
+        let mut attention = self.clone();
+        attention.spec.splits = splits;
+        attention
+    }
+
     /// Allocates the per-launch buffers for `max_queries` query tokens.
     pub fn workspace(
         &self,
@@ -176,7 +200,8 @@ impl LatentAttention {
 /// Scratch the latent attention pipeline writes between its stages.
 #[derive(Debug)]
 pub struct LatentAttentionWorkspace {
-    /// `[queries, heads, latent_rank + rope_dim]` absorbed and rotated queries.
+    /// `[queries, heads, latent_rank + rope_dim]` absorbed queries and their
+    /// (rotated) rope parts.
     pub(crate) query: DeviceBuffer<bf16>,
     /// `[queries, heads, latent_rank]` merged latent attention output.
     pub(crate) latent_output: DeviceBuffer<bf16>,

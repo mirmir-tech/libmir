@@ -7,6 +7,7 @@ mod tests;
 mod weights;
 
 pub use execution::CudaAffineSharedExpertMoeExecution;
+pub(in crate::backend) use scratch::{AffineSharedMoeScratch, AffineSharedMoeScratchKey};
 pub use weights::AffineSharedExpertMoeWeights;
 
 use crate::{

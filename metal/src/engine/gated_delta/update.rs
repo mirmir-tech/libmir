@@ -27,19 +27,71 @@ pub(super) fn update(
         inputs.a_log.native(),
         inputs.dt_bias.native(),
     ])?;
+    recur(
+        state,
+        [inputs.query, inputs.key, inputs.value],
+        [&decay, &update],
+        states,
+        dimensions,
+        stream,
+    )
+}
+
+/// Kimi Delta Attention's step: a decay per key channel (`[B, T, H, Dk]`)
+/// and an update per head (`[B, T, H]`) the layer computed itself.
+pub(super) fn update_decayed(
+    state: &mut GatedDeltaState,
+    [query, key, value]: [&Array; 3],
+    [decay, update]: [&Array; 2],
+    stream: &Stream,
+) -> Result<Array> {
+    let query_shape = query.native().shape()?;
+    let value_shape = value.native().shape()?;
+    let (query_dims, value_dims) = (query_shape.dimensions(), value_shape.dimensions());
+    if query_dims.len() != 4 || value_dims.len() != 4 || !query_dims[3].is_multiple_of(32) {
+        return Err(Error::InvalidModel(
+            "Kimi Delta inputs need 32-aligned key heads of rank 4".into(),
+        ));
+    }
+    let dimensions = Dimensions {
+        batch: value_dims[0],
+        sequence: value_dims[1],
+        value_heads: value_dims[2],
+        key_dimension: query_dims[3],
+        value_dimension: value_dims[3],
+    };
+    ensure_state(state, dimensions, stream)?;
+    let states = if state.trail_armed() {
+        RecurrenceStates::Trail
+    } else {
+        RecurrenceStates::Final
+    };
+    recur(
+        state,
+        [query, key, value],
+        [decay.native(), update.native()],
+        states,
+        dimensions,
+        stream,
+    )
+}
+
+/// Runs the recurrence from the state over `decay` and `update`, then keeps
+/// its next state (and trail).
+fn recur(
+    state: &mut GatedDeltaState,
+    [query, key, value]: [&Array; 3],
+    [decay, update]: [&mirtal::Array; 2],
+    states: RecurrenceStates,
+    dimensions: Dimensions,
+    stream: &Stream,
+) -> Result<Array> {
     let current = state
         .value
         .as_ref()
         .ok_or_else(|| Error::InvalidModel("Gated Delta state was not initialized".into()))?;
     let [output, next_state] = stream.gated_delta_recurrence(
-        [
-            inputs.query.native(),
-            inputs.key.native(),
-            inputs.value.native(),
-            &decay,
-            &update,
-            current.native(),
-        ],
+        [query.native(), key.native(), value.native(), decay, update, current.native()],
         states,
     )?;
     let next_state = Array::from_native(next_state)?;

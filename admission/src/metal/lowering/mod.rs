@@ -3,14 +3,18 @@
 
 use models::semantic::{
     DecoderLayerSpec, MixerSpec, NormPlacement, NormalizationKind, NormalizationSpec,
-    PositionEncodingSpec, SemanticModelSpec,
+    SemanticModelSpec,
 };
 
 use crate::{
     ArchitectureError, Constant, Result, Unlowerable,
     capability::Operations,
     decoder::{DecoderFeatures, lower_features},
-    lowering::{FeedForwardLowering, MixerLowering, lower_feed_forward},
+    lowering::{
+        FeedForwardLowering, MixerLowering,
+        linear::{kimi_delta_kernel, linear_neighbours},
+        lower_feed_forward,
+    },
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,15 +38,11 @@ pub struct LayerLowering {
 }
 
 pub fn lower_layer(layer: &DecoderLayerSpec) -> Result<LayerLowering> {
-    // Metal's latent attention rotates the key part by any rotary scaling
-    // (its loader reads the inverse frequencies), but there must be one.
-    if let MixerSpec::LatentAttention(latent) = &layer.mixer
-        && latent.position == PositionEncodingSpec::None
-    {
-        return Err(ArchitectureError::Unlowerable {
+    if let MixerSpec::LinearAttention(linear) = &layer.mixer {
+        kimi_delta_kernel(linear).map_err(|feature| ArchitectureError::Unlowerable {
             layer: Some(layer.index),
-            feature: Unlowerable::LatentUnrotated,
-        });
+            feature,
+        })?;
     }
     Ok(LayerLowering {
         index: layer.index,
@@ -64,6 +64,7 @@ pub(super) struct Lowered {
 
 impl Lowered {
     pub fn lower(spec: &SemanticModelSpec, declared_attention_scale: Option<f64>) -> Result<Self> {
+        linear_neighbours(&spec.decoder.layers)?;
         Ok(Self {
             layers: spec.decoder.layers.iter().map(lower_layer).collect::<Result<_>>()?,
             final_norm: lower_normalization(None, spec.decoder.final_norm)?,

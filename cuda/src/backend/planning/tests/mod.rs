@@ -94,7 +94,10 @@ fn explicit_policy_admits_generic_decode_vectors() -> Result<()> {
     }
     for request in [
         DensePlanRequest { phase: ExecutionPhase::Prefill, ..qkv },
-        DensePlanRequest { tokens: 2, ..qkv },
+        DensePlanRequest {
+            tokens: mircuda::DENSE_VECTOR_MAX_TOKENS + 1,
+            ..qkv
+        },
     ] {
         assert_eq!(planner.plan_dense(request)?.execution(), DenseExecution::Matrix);
     }
