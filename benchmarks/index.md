@@ -38,12 +38,14 @@ matrix coverage, and per-depth results.
 | [Qwen3-4B BF16](qwen3-4b.md) | NVIDIA GX10 (GB10) | 4,538.6 / 4,782.4<br>94.9% · 6/36 wins | 34.14 / 32.84<br>103.9% · 26/36 wins | 2,424 / 2,015<br>1.203× · 1/36 wins |
 | [Qwen3.6-35B-A3B NVFP4](qwen3.6-35b-a3b-nvfp4.md) | NVIDIA GX10 (GB10) | 4,681.9 / 4,562.6<br>102.6% · 19/36 wins | 75.60 / 79.25<br>95.4% · 7/36 wins | 2,159 / 2,305<br>0.937× · 22/36 wins |
 | [Qwen3.8-27B BF16](qwen3.8-27b.md) | NVIDIA GX10 (GB10) | 1,249.1 / 1,067.3<br>117.0% · 36/36 wins | 9.02 / 8.99<br>100.3% · 20/36 wins | 8,001 / 10,218<br>0.783× · 36/36 wins |
-| [GPT-OSS-20B BF16](gpt-oss-20b-bf16.md) | NVIDIA GX10 (GB10) | 2,768.1 / 2,931.3<br>94.4% · 11/28 wins | 33.85 / 19.11<br>177.1% · 27/28 wins | 17,522 / 13,404<br>1.307× · 5/28 wins |
-| [Kimi Linear 48B-A3B BF16](kimi-linear-48b-a3b.md) | NVIDIA GX10 (GB10) | 1,851.6 / 1,921.5<br>96.4% · 22/52 wins | 24.64 / 24.40<br>101.0% · 28/52 wins | 7,618 / 7,209<br>1.057× · 17/52 wins |
+| [GPT-OSS-20B BF16](gpt-oss-20b-bf16.md) | NVIDIA GX10 (GB10) | 2,733.7 / 2,931.3<br>93.3% · 10/28 wins | 41.62 / 19.11<br>217.7% · 27/28 wins | 18,146 / 13,404<br>1.354× · 4/28 wins |
+| [Kimi Linear 48B-A3B BF16](kimi-linear-48b-a3b.md) | NVIDIA GX10 (GB10) | 2,182.9 / 1,921.5<br>113.6% · 40/52 wins | 26.47 / 24.40<br>108.5% · 34/52 wins | 6,476 / 7,209<br>0.898× · 37/52 wins |
 
 GPT-OSS-20B counts only its plain and load cells: vLLM 0.29.0's prefix cache
 missed in the reuse cells, which therefore compare cached prefixes with cold
-prefills; the [page](gpt-oss-20b-bf16.md) has every cell.
+prefills. Its mirmir row is 0.7.0 (2026-12-02) against the archived vLLM
+0.29.0 run; deep high-concurrency TG there trades against a longer TTFT, and
+the [page](gpt-oss-20b-bf16.md) has every cell and that caveat.
 
 Kimi Linear compares mirmir with vLLM 0.31.0, which serves this model's
 Kimi Delta Attention; the [page](kimi-linear-48b-a3b.md) records the memory
