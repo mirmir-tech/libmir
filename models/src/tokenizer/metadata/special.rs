@@ -89,6 +89,11 @@ fn collect_value(value: &Value, tokens: &mut BTreeMap<String, TokenConfig>) -> R
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        env, fs, process,
+    };
+
     use serde_json::json;
 
     use super::{collect, read};
@@ -100,35 +105,34 @@ mod tests {
             "eos_token": { "content": "</s>", "normalized": false },
             "additional_special_tokens": ["<image>"]
         });
-        let mut tokens = std::collections::BTreeMap::new();
-        let mut eos = std::collections::BTreeSet::new();
+        let mut tokens = BTreeMap::new();
+        let mut eos = BTreeSet::new();
 
         collect(&value, &mut tokens, &mut eos)?;
 
         assert!(tokens.contains_key("</s>"));
         assert!(tokens.contains_key("<image>"));
-        assert_eq!(eos, std::collections::BTreeSet::from(["</s>".into()]));
+        assert_eq!(eos, BTreeSet::from(["</s>".into()]));
         Ok(())
     }
 
     #[test]
     fn the_tokenizer_config_wins_over_the_special_tokens_map() -> Result<()> {
-        let directory =
-            std::env::temp_dir().join(format!("libmir-special-tokens-{}", std::process::id()));
-        std::fs::create_dir_all(&directory)?;
+        let directory = env::temp_dir().join(format!("libmir-special-tokens-{}", process::id()));
+        fs::create_dir_all(&directory)?;
         let config = directory.join("tokenizer_config.json");
         let map = directory.join("special_tokens_map.json");
-        std::fs::write(
+        fs::write(
             &config,
             r#"{"eos_token": "[EOS]", "unk_token": "[UNK]", "additional_special_tokens": ["<|im_end|>"]}"#,
         )?;
-        std::fs::write(
+        fs::write(
             &map,
             r#"{"eos_token": "[EOS]", "unk_token": "[extra_id_249]", "pad_token": "[PAD]", "additional_special_tokens": ["[end_header_id]"]}"#,
         )?;
 
         let special = read([Some(&config), Some(&map)]);
-        std::fs::remove_dir_all(&directory)?;
+        fs::remove_dir_all(&directory)?;
         let special = special?;
 
         let contents =

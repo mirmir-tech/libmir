@@ -18,8 +18,10 @@ pub(super) struct MinimumTokens {
 
 impl MinimumTokens {
     pub(super) fn new(minimum: usize, stop: &[u32], vocab: usize) -> Self {
-        let stop: Vec<u32> =
+        let mut stop: Vec<u32> =
             stop.iter().copied().filter(|&token| (token as usize) < vocab).collect();
+        stop.sort_unstable();
+        stop.dedup();
         if minimum == 0 || stop.is_empty() || vocab == 0 {
             return Self {
                 minimum: 0,
