@@ -3,7 +3,6 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use mirtal::memory::SparseReleaseProbe;
 use runtime::kv::FreedBlock;
 
 use super::{Arena, PagedArenaPool, backing::Backing};
@@ -41,17 +40,19 @@ impl PagedArenaPool {
         Ok(())
     }
 
-    /// Whether unmapping the currently freed blocks across this model's sparse
-    /// arenas would empty at least one shared placement heap.
-    pub(crate) fn can_release_heap(&self) -> Result<bool> {
-        let mut probe = SparseReleaseProbe::new();
+    /// Whether releasing the freed blocks would unmap any tile. Released tiles
+    /// return to the shared heap pool, where the next blocks any arena maps
+    /// reuse them before a new heap is added; requiring a whole heap to empty
+    /// first left Qwen3-4B at 8k tokens and ten requests releasing nothing,
+    /// growing new heaps into swap.
+    pub(crate) fn can_release_tiles(&self) -> Result<bool> {
         for arena in self.arena_handles()? {
             let arena = lock_arena(&arena)?;
-            if let Backing::Sparse(sparse) = &arena.backing {
-                sparse.add_to_release_probe(&mut probe)?;
+            if matches!(&arena.backing, Backing::Sparse(sparse) if sparse.has_releasable_tiles()) {
+                return Ok(true);
             }
         }
-        Ok(probe.frees_heap())
+        Ok(false)
     }
 
     /// Unmaps the memory of freed blocks in every sparse arena. No work using

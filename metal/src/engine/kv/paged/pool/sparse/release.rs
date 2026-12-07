@@ -4,7 +4,6 @@
 
 use std::{collections::BTreeSet, mem, ops::Range};
 
-use mirtal::memory::SparseReleaseProbe;
 use runtime::kv::FreedBlock;
 
 use super::{SparsePages, runs};
@@ -25,18 +24,10 @@ impl SparsePages {
         Ok(())
     }
 
-    /// Adds every tile range this arena can unmap to `probe`.
-    pub(in crate::engine::kv::paged) fn add_to_release_probe(
-        &self,
-        probe: &mut SparseReleaseProbe,
-    ) -> Result<()> {
-        if self.freed.is_empty() {
-            return Ok(());
-        }
-        for (plane, tiles) in self.planes.iter().zip(self.releasable_ranges()) {
-            probe.add(&plane.buffer, &tiles)?;
-        }
-        Ok(())
+    /// Whether a whole tile of this arena holds only freed or unwritten
+    /// blocks, so releasing them returns memory to the heap pool.
+    pub(in crate::engine::kv::paged) fn has_releasable_tiles(&self) -> bool {
+        !self.freed.is_empty() && self.releasable_ranges().iter().any(|tiles| !tiles.is_empty())
     }
 
     /// Unmaps the tiles whose blocks are all free and forgets the freed

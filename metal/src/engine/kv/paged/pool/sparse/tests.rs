@@ -34,11 +34,14 @@ fn releases_only_tiles_whose_blocks_are_all_free() -> Result<()> {
 
     // The first blocks of the second tile share it with the live rest.
     sparse.note_freed(&freed(per_tile..per_tile + 4, 1))?;
+    assert!(!sparse.has_releasable_tiles());
     assert_eq!(sparse.release_freed()?, 0);
 
     // The first tile of each head, in the key and value buffers.
     sparse.note_freed(&freed(0..per_tile, 1))?;
+    assert!(sparse.has_releasable_tiles());
     assert_eq!(sparse.release_freed()?, 4 * tile);
+    assert!(!sparse.has_releasable_tiles());
     assert_eq!(sparse.committed_blocks(), usize::try_from(per_tile - 4)?);
 
     // A freed block taken again before the release keeps its memory.

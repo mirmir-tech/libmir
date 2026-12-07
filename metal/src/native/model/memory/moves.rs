@@ -20,7 +20,8 @@ impl LoadedModel {
             arenas.move_pages(moves, maximum, &self.stream)?;
             self.stream.eval_many_with_paged_arenas(&[])?;
         }
-        if arenas.can_release_heap()? && prefix_reclamation_needed(memory_stats()?) {
+        // Pressure first: the tile check walks every freed block.
+        if prefix_reclamation_needed(memory_stats()?) && arenas.can_release_tiles()? {
             // Flush any pending lazy paged-arena graphs and wait for queued
             // work before unmapping freed tiles.
             if moves.is_empty() {
