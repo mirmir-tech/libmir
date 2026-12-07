@@ -27,22 +27,36 @@ use crate::engine::{
     binding::BoundLinear, paged_attention_min_context,
 };
 
-/// Minimum query-to-history ratio (`NUMERATOR / DENOMINATOR`) at which
-/// expanding cached latents into per-head keys and values amortizes over the
-/// absorbed path (`sequence * DENOMINATOR >= history * NUMERATOR`).
+/// Queries from which expanding the cached latents into per-head keys and
+/// values pays for itself, plus one more per [`EXPANDED_HISTORY_PER_QUERY`]
+/// history tokens: the expansion costs time and memory in the history alone,
+/// the absorbed product in queries times history.
 ///
-/// Short follow-ups against a long history (e.g. 20 tokens at 32k context)
-/// stay absorbed to avoid materializing per-head expanded K/V transients.
-const EXPANDED_QUERY_HISTORY_NUMERATOR: usize = 1;
-const EXPANDED_QUERY_HISTORY_DENOMINATOR: usize = 64;
+/// Measured on M5 Pro with MLX 0.32.4 at Kimi Linear's latent geometry (32
+/// heads, rank 512, nope 128, rope 64, value 128), time per attention call
+/// (expanded K/V and the softmax product, both paths' up-projections):
+///
+/// | history | absorbed faster up to | expanded faster from |
+/// |--------:|----------------------:|---------------------:|
+/// | 4,096   | 256 queries           | 320                  |
+/// | 8,192   | 256                   | 320                  |
+/// | 16,384  | 256                   | 320                  |
+/// | 32,768  | 320                   | 384                  |
+/// | 65,536  | 384                   | 448                  |
+///
+/// The absorbed path also holds less: at 32k history and 64 queries 209 MiB
+/// of transients against the expansion's 1,029 MiB. A `1/64` query-to-history
+/// ratio expanded 64-query follow-ups at 4k history, a third slower and five
+/// times the memory.
+const EXPANDED_MIN_QUERIES: usize = 280;
+/// History tokens that add one query to [`EXPANDED_MIN_QUERIES`].
+const EXPANDED_HISTORY_PER_QUERY: usize = 512;
 
 /// Whether `sequence` queries attending over `history` total tokens should use
 /// the expanded per-head path rather than absorbed latent attention.
 #[must_use]
 pub const fn prefers_expanded_attention(sequence: usize, history: usize) -> bool {
-    sequence > 1
-        && sequence.saturating_mul(EXPANDED_QUERY_HISTORY_DENOMINATOR)
-            >= history.saturating_mul(EXPANDED_QUERY_HISTORY_NUMERATOR)
+    sequence > 1 && sequence >= EXPANDED_MIN_QUERIES + history / EXPANDED_HISTORY_PER_QUERY
 }
 
 #[derive(Debug)]

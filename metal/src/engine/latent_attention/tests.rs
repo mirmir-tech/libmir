@@ -69,13 +69,14 @@ fn layer(stream: &Stream) -> Result<LatentAttention> {
 /// `[W_UK · latent ‖ k_pe]` and values `W_UV · latent`.
 fn expanded(layer: &LatentAttention, input: &Array, stream: &Stream) -> Result<Array> {
     let graph = stream.native().graph();
+    let count = input.shape()?[1];
     let query = layer
         .query
         .forward(input, stream, layer.epsilon)?
-        .reshape(&[1, TOKENS, HEADS, NOPE + ROPE], stream)?
+        .reshape(&[1, count, HEADS, NOPE + ROPE], stream)?
         .transpose(&[0, 2, 1, 3], stream)?;
     let heads = usize::try_from(HEADS)?;
-    let tokens = usize::try_from(TOKENS)?;
+    let tokens = usize::try_from(count)?;
     let content_query = query.slice(&[0, 0, 0, 0], &[1, heads, tokens, 4], stream)?;
     let rotary_query = layer.rotary.apply(
         &query.slice(&[0, 0, 0, 4], &[1, heads, tokens, 8], stream)?,
@@ -95,9 +96,9 @@ fn expanded(layer: &LatentAttention, input: &Array, stream: &Stream) -> Result<A
             stream,
         )?
         .multiply_scalar(layer.scale, stream)?;
-    let mask = (0..TOKENS)
+    let mask = (0..count)
         .flat_map(|row| {
-            (0..TOKENS).map(move |column| {
+            (0..count).map(move |column| {
                 if column > row {
                     -1.0e9
                 } else {
@@ -106,12 +107,12 @@ fn expanded(layer: &LatentAttention, input: &Array, stream: &Stream) -> Result<A
             })
         })
         .collect::<Vec<_>>();
-    let scores = scores.add(&Array::from_f32(&mask, &[TOKENS, TOKENS])?, stream)?;
+    let scores = scores.add(&Array::from_f32(&mask, &[count, count])?, stream)?;
     let probabilities = Array::from_native(graph.softmax(scores.native(), -1, true)?)?;
     let attended = probabilities
         .matmul(&values, stream)?
         .transpose(&[0, 2, 1, 3], stream)?
-        .reshape(&[1, TOKENS, HEADS * VALUE], stream)?;
+        .reshape(&[1, count, HEADS * VALUE], stream)?;
     layer.output.forward(&attended, stream)
 }
 
@@ -134,16 +135,50 @@ fn absorbed_prefill_and_decode_match_expanded_attention() -> Result<()> {
     Ok(())
 }
 
+/// A prefill past the expansion threshold attends per head, and the decode
+/// after it absorbed, both as the reference does.
 #[test]
-fn chooses_expanded_attention_by_query_to_history_ratio() {
+fn expanded_prefill_and_absorbed_decode_match_the_reference() -> Result<()> {
+    let stream = Stream::new_gpu()?;
+    let layer = layer(&stream)?;
+    let (prefill_tokens, total) = (300_usize, 301_i32);
+    assert!(super::prefers_expanded_attention(prefill_tokens, prefill_tokens));
+    let input = array(&[1, total, HIDDEN], 7)?;
+    let expected = expanded(&layer, &input, &stream)?.to_vec_f32(&stream)?;
+    let mut cache = KvCache::new_paged(16, 16)?;
+    let hidden = usize::try_from(HIDDEN)?;
+    let prefill = input.slice(&[0, 0, 0], &[1, prefill_tokens, hidden], &stream)?;
+    let decode = input.slice(&[0, prefill_tokens, 0], &[1, prefill_tokens + 1, hidden], &stream)?;
+    let position = i32::try_from(prefill_tokens)?;
+    let mut actual = layer.forward(&prefill, &mut cache, 0, true, &stream)?.to_vec_f32(&stream)?;
+    actual.extend(
+        layer
+            .forward(&decode, &mut cache, position, false, &stream)?
+            .to_vec_f32(&stream)?,
+    );
+    assert_eq!(actual.len(), expected.len());
+    for (index, (actual, expected)) in actual.iter().zip(&expected).enumerate() {
+        assert!((actual - expected).abs() <= 1.0e-4, "{index}: {actual} != {expected}");
+    }
+    Ok(())
+}
+
+/// The measured threshold: about 280 queries, one more per 512 history
+/// tokens; short follow-ups against long histories stay absorbed.
+#[test]
+fn chooses_expanded_attention_from_the_measured_query_count() {
     use super::prefers_expanded_attention;
 
     assert!(!prefers_expanded_attention(1, 1));
-    assert!(!prefers_expanded_attention(1, 32_768));
-    assert!(prefers_expanded_attention(2, 2));
-    assert!(prefers_expanded_attention(512, 32_768));
-    assert!(!prefers_expanded_attention(20, 32_768));
-    assert!(!prefers_expanded_attention(4, 4_096));
+    assert!(!prefers_expanded_attention(2, 2));
+    assert!(!prefers_expanded_attention(64, 4_096));
+    assert!(!prefers_expanded_attention(256, 4_096));
+    assert!(prefers_expanded_attention(320, 4_096));
+    assert!(!prefers_expanded_attention(320, 32_768));
+    assert!(prefers_expanded_attention(384, 32_768));
+    assert!(!prefers_expanded_attention(384, 65_536));
+    assert!(prefers_expanded_attention(448, 65_536));
+    assert!(prefers_expanded_attention(2_048, 32_768));
 }
 
 /// Query blocks attend as one call does: causally over a longer history,
