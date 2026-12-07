@@ -1,7 +1,14 @@
 use std::sync::Arc;
 
-use super::{Library, Model};
+use super::{Library, Model, ModelInner};
 use crate::{DeviceTelemetrySnapshot, Error, MemorySnapshot, Result};
+
+impl Drop for ModelInner {
+    fn drop(&mut self) {
+        let mut guard = self.cache.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.unregister_freed_consumer(&self.handle.id);
+    }
+}
 
 impl Library {
     /// Creates an OS telemetry observer without initializing or retaining the

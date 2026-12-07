@@ -3,7 +3,7 @@
 
 use mircuda::{DeviceBuffer, bf16};
 
-use super::execution::CudaKimiDeltaExecution;
+use super::{execution::CudaKimiDeltaExecution, project::GateComputation};
 use crate::{
     Error, Result,
     backend::{
@@ -78,7 +78,7 @@ impl CudaKimiDeltaExecution {
         let shared = self.scratch.clone_handle();
         let mut guard = shared.lock()?;
         let scratch = &mut *guard;
-        self.project(scratch, input)?;
+        self.project(scratch, input, GateComputation::DecayAndUpdate)?;
         let batch_shared = self.batch()?.clone_handle();
         let mut batch_guard = batch_shared.lock()?;
         let batch = &mut *batch_guard;

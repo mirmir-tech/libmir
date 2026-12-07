@@ -134,6 +134,18 @@ fn absorbed_prefill_and_decode_match_expanded_attention() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn chooses_expanded_attention_by_query_to_history_ratio() {
+    use super::prefers_expanded_attention;
+
+    assert!(!prefers_expanded_attention(1, 1));
+    assert!(!prefers_expanded_attention(1, 32_768));
+    assert!(prefers_expanded_attention(2, 2));
+    assert!(prefers_expanded_attention(512, 32_768));
+    assert!(!prefers_expanded_attention(20, 32_768));
+    assert!(!prefers_expanded_attention(4, 4_096));
+}
+
 /// Query blocks attend as one call does: causally over a longer history,
 /// whose last keys the block's queries are, and without a mask.
 #[test]

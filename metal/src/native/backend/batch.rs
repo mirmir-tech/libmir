@@ -48,6 +48,7 @@ pub(super) fn execute_loaded_decode(
             sampling: decode_sampling(sequence.sampling_logits.clone(), device_pipeline),
             speculation: sequence.speculation.clone(),
             blocks: sequence.block_table.blocks().to_vec(),
+            block_generations: sequence.block_table.generations().to_vec(),
         })
         .collect::<Vec<_>>();
     let native = loaded.decode_grouped(&inputs)?;

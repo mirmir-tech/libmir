@@ -144,6 +144,11 @@ impl Library {
             cleanup_failed_load(&engine, &handle);
             return Err(error);
         }
+        {
+            let mut guard =
+                cache.cache.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.register_freed_consumer(handle.id.clone());
+        }
         let model = Model {
             inner: Arc::new(ModelInner {
                 descriptor,

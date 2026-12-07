@@ -118,6 +118,7 @@ pub(super) fn start(
                 sampling: SamplingLogits::None,
                 speculation: None,
                 blocks: Vec::new(),
+                block_generations: Vec::new(),
             },
         )]);
     }
@@ -169,6 +170,7 @@ pub(super) fn start(
                             sampling: SamplingLogits::None,
                             speculation: None,
                             blocks: Vec::new(),
+                            block_generations: Vec::new(),
                         },
                     ))
                 })

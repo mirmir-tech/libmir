@@ -435,6 +435,8 @@ extern "C" __global__ void libmir_cuda_selected_dense_dispatch_prefix(
   }
 }
 
+constexpr unsigned int kNoRow = 0xffffffffu;
+
 extern "C" __global__ void libmir_cuda_selected_dense_dispatch_scatter(
     const unsigned int* selected, const unsigned int* offsets,
     unsigned int* cursors, unsigned int* assignments_out,
@@ -444,7 +446,7 @@ extern "C" __global__ void libmir_cuda_selected_dense_dispatch_scatter(
   if (assignment >= assignments) return;
   const unsigned int expert = selected[assignment];
   if (expert >= experts) {
-    rows_out[assignment] = 0xffffffffu;
+    rows_out[assignment] = kNoRow;
     return;
   }
   const unsigned int target =
@@ -646,7 +648,7 @@ extern "C" __global__ void libmir_cuda_selected_dense_route_finalize_bf16(
   float total = 0.0f;
   for (unsigned int slot = 0u; slot < selected_count; ++slot) {
     const unsigned int row = rows[first + slot];
-    if (row == 0xffffffffu) continue;
+    if (row == kNoRow) continue;
     const float value = dense_bf16_to_float(
         input[static_cast<unsigned long long>(row) * features + column]);
     total += __fmul_rn(value, dense_bf16_to_float(routing[first + slot]));

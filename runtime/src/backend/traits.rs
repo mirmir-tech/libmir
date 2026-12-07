@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::{DecodeBatchOutput, DecodeBatchRequest, DeviceSampling, TokenMask};
 use crate::{
     error::Result,
-    kv::{BlockId, BlockMove, BlockTable},
+    kv::{BlockMove, BlockTable, FreedBlock},
     trace::ModelTrace,
 };
 
@@ -114,7 +114,7 @@ pub struct PrefillRequest {
     pub block_moves: Vec<BlockMove>,
     /// Blocks freed across the cache since the previous request, whose
     /// storage a backend mapping blocks individually may give back.
-    pub freed_blocks: Vec<BlockId>,
+    pub freed_blocks: Vec<FreedBlock>,
     pub cached_tokens: usize,
     /// Maximum generated tokens, including the first prefill prediction;
     /// unknown for raw prefill.

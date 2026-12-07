@@ -11,12 +11,26 @@ use crate::{
     Error, Result, backend::gated_delta::CudaGatedDeltaState, kernels::KimiDeltaGateInputs,
 };
 
+/// Which gate tensors [`CudaKimiDeltaExecution::project`] materializes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GateComputation {
+    /// Writes both FP32 per-channel `decay` and per-head `update` in one pass
+    /// (decode and serial recurrence).
+    DecayAndUpdate,
+    /// Writes only per-head `update`; chunked prefill computes decay directly
+    /// from `decay_projection`, and any short serial segment computes its own
+    /// `decay` slice lazily in [`CudaKimiDeltaExecution::recur`].
+    UpdateOnly,
+}
+
 impl CudaKimiDeltaExecution {
-    /// Writes every token's `[q | k | v]` row, decay, update and output gate.
+    /// Writes every token's `[q | k | v]` row, update, output gate, and
+    /// optionally per-channel decay.
     pub(super) fn project(
         &mut self,
         scratch: &mut KimiDeltaScratch,
         input: &DeviceBuffer<bf16>,
+        gates: GateComputation,
     ) -> Result<()> {
         let stream = &self.backend.inner.stream;
         match &mut self.projections {
@@ -40,18 +54,23 @@ impl CudaKimiDeltaExecution {
         self.decay_down.execute(input, &mut scratch.rank)?;
         self.decay_up.execute(&scratch.rank, &mut scratch.decay_projection)?;
         self.beta.execute(input, &mut scratch.beta)?;
-        self.kernels.gates(
-            stream,
-            KimiDeltaGateInputs {
-                decay_projection: &scratch.decay_projection,
-                beta: &scratch.beta,
-                a_log: &self.weights.a_log,
-                dt_bias: &self.weights.dt_bias,
+        match gates {
+            GateComputation::DecayAndUpdate => self.kernels.gates(
+                stream,
+                KimiDeltaGateInputs {
+                    decay_projection: &scratch.decay_projection,
+                    beta: &scratch.beta,
+                    a_log: &self.weights.a_log,
+                    dt_bias: &self.weights.dt_bias,
+                },
+                &mut scratch.decay,
+                &mut scratch.update,
+                self.tokens,
+            )?,
+            GateComputation::UpdateOnly => {
+                self.kernels.update(stream, &scratch.beta, &mut scratch.update, self.tokens)?;
             },
-            &mut scratch.decay,
-            &mut scratch.update,
-            self.tokens,
-        )?;
+        }
         self.gate_down.execute(input, &mut scratch.rank)?;
         self.gate_up.execute(&scratch.rank, &mut scratch.gate)
     }

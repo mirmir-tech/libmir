@@ -1,8 +1,9 @@
-use std::{collections::BTreeSet, mem};
+use std::collections::BTreeSet;
 
-use super::{BlockHash, BlockId, BlockTable, KvBlock, PrefixCache};
+use super::{BlockHash, BlockId, BlockTable, FreedBlock, KvBlock, PrefixCache};
 use crate::error::{Result, RuntimeError};
 
+mod freed;
 mod placement;
 mod pressure;
 mod probe;
@@ -11,6 +12,7 @@ mod relocation;
 mod tests;
 mod types;
 
+use freed::FreedQueues;
 pub use relocation::BlockMove;
 pub use types::{
     BlockAllocation, CacheConfig, CacheCounters, CacheStats, KvResidency,
@@ -26,9 +28,8 @@ pub struct KvCache {
     /// whole configured cache, which a first-in-first-out list walks through.
     free: BTreeSet<BlockId>,
     residency: KvResidency,
-    /// Blocks freed since the backend last heard of them, under
-    /// [`KvResidency::Mapped`]: their storage can return its memory.
-    freed: BTreeSet<BlockId>,
+    /// Per-model queues of blocks freed under [`KvResidency::Mapped`].
+    freed: FreedQueues,
     /// One past the highest block taken so far.
     resident: u32,
     prefix: PrefixCache,
@@ -65,7 +66,7 @@ impl KvCache {
             blocks: cache_blocks,
             free,
             residency,
-            freed: BTreeSet::new(),
+            freed: FreedQueues::default(),
             resident: 0,
             prefix: PrefixCache::default(),
             counters: CacheCounters::default(),
@@ -141,7 +142,7 @@ impl KvCache {
     }
 
     pub fn release(&mut self, id: BlockId) -> Result<bool> {
-        let hash = {
+        let (hash, generation) = {
             let block = self.block_mut(id)?;
             if block.is_free() {
                 return Err(RuntimeError::KvCache("KV block already free".into()));
@@ -151,27 +152,20 @@ impl KvCache {
                 return Ok(false);
             }
             let hash = block.hash;
+            let generation = block.generation();
             block.reset();
-            hash
+            (hash, generation)
         };
         if let Some(hash) = hash {
             let _removed = self.prefix.remove(hash);
         }
         let _inserted = self.free.insert(id);
-        self.note_freed(id);
+        self.note_freed(id, generation);
         Ok(true)
     }
 
-    /// Records a block freed while storage maps blocks individually.
-    pub(super) fn note_freed(&mut self, id: BlockId) {
-        if self.residency == KvResidency::Mapped {
-            let _inserted = self.freed.insert(id);
-        }
-    }
-
-    /// Blocks freed since the last call (`Mapped` residency only).
-    pub(crate) fn take_freed(&mut self) -> Vec<BlockId> {
-        mem::take(&mut self.freed).into_iter().collect()
+    pub fn block_generation(&self, id: BlockId) -> Result<u64> {
+        Ok(self.block(id)?.generation())
     }
 
     pub fn evict_prefix(&mut self, hash: BlockHash) -> Result<bool> {

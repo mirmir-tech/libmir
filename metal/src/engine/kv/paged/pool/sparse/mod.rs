@@ -33,6 +33,8 @@ pub(in crate::engine::kv::paged) struct SparsePages {
     capacity: usize,
     committed: Vec<bool>,
     committed_blocks: usize,
+    /// Latest runtime allocation generation committed for each block.
+    block_generation: Vec<u64>,
     /// Mapped blocks the runtime has freed since, whose tiles can return.
     freed: BTreeSet<usize>,
 }
@@ -61,15 +63,15 @@ impl SparsePages {
             let elements = shape[2..]
                 .iter()
                 .try_fold(1_usize, |acc, &dim| acc.checked_mul(dim))
-                .ok_or_else(|| Error::InvalidModel("sparse page shape overflow".into()))?;
+                .ok_or(Error::ShapeOverflow)?;
             let bytes = elements
                 .checked_mul(usize::try_from(dtype.size())?)
-                .ok_or_else(|| Error::InvalidModel("sparse block byte size overflow".into()))?;
+                .ok_or(Error::ShapeOverflow)?;
             let total_bytes = key
                 .kv_heads
                 .checked_mul(capacity)
                 .and_then(|rows| rows.checked_mul(bytes))
-                .ok_or_else(|| Error::InvalidModel("sparse buffer byte size overflow".into()))?;
+                .ok_or(Error::ShapeOverflow)?;
             let buffer = SparseBuffer::new(total_bytes)?;
             let shape = shape.into_iter().map(i32::try_from).collect::<StdResult<Vec<_>, _>>()?;
             arrays.push(Array::from_native(buffer.array(&shape, dtype)?)?);
@@ -85,6 +87,7 @@ impl SparsePages {
                 capacity,
                 committed: vec![false; capacity],
                 committed_blocks: 0,
+                block_generation: vec![0; capacity],
                 freed: BTreeSet::new(),
             },
         ))
@@ -102,18 +105,20 @@ impl SparsePages {
         &mut self,
         pages: &mut ArenaPages,
         blocks: &[u32],
+        generations: &[u64],
         stream: &Stream,
     ) -> Result<bool> {
         let mut validated = Vec::with_capacity(blocks.len());
         let mut fresh = Vec::new();
-        for &block in blocks {
+        for (index, &block) in blocks.iter().enumerate() {
             let block_index = usize::try_from(block)?;
             let committed = *self.committed.get(block_index).ok_or(Error::KvBlockOutOfRange {
                 layer: self.layer,
                 block,
                 capacity: self.capacity,
             })?;
-            validated.push(block_index);
+            let generation = generations.get(index).copied().unwrap_or(0);
+            validated.push((block_index, generation));
             if !committed {
                 fresh.push(block_index);
             }
@@ -121,33 +126,37 @@ impl SparsePages {
         fresh.sort_unstable();
         fresh.dedup();
         if fresh.is_empty() {
-            for block in validated {
+            for (block, generation) in validated {
+                self.block_generation[block] = self.block_generation[block].max(generation);
                 let _reused = self.freed.remove(&block);
             }
             return Ok(false);
         }
         let runs = runs(fresh.iter().copied());
-        for plane in &mut self.planes {
-            let tile = plane.buffer.tile_bytes();
-            let mut tiles = Vec::with_capacity(runs.len() * self.kv_heads);
-            for head in 0..self.kv_heads {
-                for run in &runs {
-                    let start = (head * self.capacity + run.start) * plane.block_bytes;
-                    let end = (head * self.capacity + run.end) * plane.block_bytes;
-                    tiles.push(start / tile..end.div_ceil(tile));
-                }
-            }
-            plane.buffer.commit(&tiles)?;
-        }
+        let committed_planes = self.commit_planes(&runs)?;
         let ready = self
             .planes
             .iter()
             .zip(pages.arrays())
             .map(|(plane, array)| plane.buffer.ready(array.native(), stream.native()))
-            .collect::<MirtalResult<Vec<_>>>()?;
-        let wrapped = ready.into_iter().map(Array::from_native).collect::<Result<Vec<_>>>()?;
+            .collect::<MirtalResult<Vec<_>>>();
+        let ready = match ready {
+            Ok(ready) => ready,
+            Err(error) => {
+                self.rollback_planes(&committed_planes);
+                return Err(error.into());
+            },
+        };
+        let wrapped = match ready.into_iter().map(Array::from_native).collect::<Result<Vec<_>>>() {
+            Ok(wrapped) => wrapped,
+            Err(error) => {
+                self.rollback_planes(&committed_planes);
+                return Err(error);
+            },
+        };
         *pages = unpack_pages(matches!(pages, ArenaPages::Quantized { .. }), wrapped)?;
-        for block in validated {
+        for (block, generation) in validated {
+            self.block_generation[block] = self.block_generation[block].max(generation);
             let _reused = self.freed.remove(&block);
         }
         for block in &fresh {
@@ -155,6 +164,46 @@ impl SparsePages {
         }
         self.committed_blocks += fresh.len();
         Ok(true)
+    }
+
+    fn commit_planes(&mut self, runs: &[Range<usize>]) -> Result<Vec<(usize, Vec<Range<usize>>)>> {
+        let mut committed = Vec::with_capacity(self.planes.len());
+        for plane_index in 0..self.planes.len() {
+            let (tiles, added) = {
+                let plane = &self.planes[plane_index];
+                let tile = plane.buffer.tile_bytes();
+                let mut tiles = Vec::with_capacity(runs.len() * self.kv_heads);
+                let mut unmapped = BTreeSet::new();
+                for head in 0..self.kv_heads {
+                    for run in runs {
+                        let start = (head * self.capacity + run.start) * plane.block_bytes;
+                        let end = (head * self.capacity + run.end) * plane.block_bytes;
+                        let range = start / tile..end.div_ceil(tile);
+                        for index in range.clone() {
+                            if !plane.buffer.mapped(index)? {
+                                let _new = unmapped.insert(index);
+                            }
+                        }
+                        tiles.push(range);
+                    }
+                }
+                (tiles, crate::engine::kv::paged::pool::sparse::runs(unmapped))
+            };
+            if let Err(error) = self.planes[plane_index].buffer.commit(&tiles) {
+                self.rollback_planes(&committed);
+                return Err(error.into());
+            }
+            committed.push((plane_index, added));
+        }
+        Ok(committed)
+    }
+
+    fn rollback_planes(&mut self, committed: &[(usize, Vec<Range<usize>>)]) {
+        for (plane_index, ranges) in committed {
+            if !ranges.is_empty() {
+                drop(self.planes[*plane_index].buffer.release(ranges));
+            }
+        }
     }
 }
 

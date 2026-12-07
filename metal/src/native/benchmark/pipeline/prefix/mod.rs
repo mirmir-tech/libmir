@@ -131,6 +131,7 @@ fn prefill(
             sampling,
             speculation: None,
             blocks: Vec::new(),
+            block_generations: Vec::new(),
         },
         output.prefix_cache_tokens,
     ))

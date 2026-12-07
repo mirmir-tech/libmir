@@ -44,6 +44,7 @@ fn measures_shared_prefix_decode_batch() -> Result<()> {
                 sampling: SamplingLogits::None,
                 speculation: None,
                 blocks: Vec::new(),
+                block_generations: Vec::new(),
             })
         })
         .collect::<Result<Vec<_>>>()?;

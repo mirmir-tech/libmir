@@ -2,6 +2,14 @@ use thiserror::Error;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum BlockMoveError {
+    #[error("duplicate target block in page move")]
+    DuplicateTarget,
+    #[error("overlapping source and target in page move")]
+    OverlappingSourceAndTarget,
+}
+
 #[derive(Debug, Error)]
 pub enum Error {
     #[error("persistent history budget is exhausted or suspended")]
@@ -38,6 +46,8 @@ pub enum Error {
         block: u32,
         capacity: usize,
     },
+    #[error(transparent)]
+    InvalidBlockMove(#[from] BlockMoveError),
     #[error("invalid sampling configuration: {0}")]
     InvalidSampling(String),
     #[error("float conversion failed: {0}")]

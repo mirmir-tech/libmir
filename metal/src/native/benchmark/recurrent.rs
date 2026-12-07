@@ -55,6 +55,7 @@ fn compares_complete_decode_with_reused_and_concatenated_gdn_state() -> Result<(
                 sampling: SamplingLogits::None,
                 speculation: None,
                 blocks: Vec::new(),
+                block_generations: Vec::new(),
             });
         }
     }

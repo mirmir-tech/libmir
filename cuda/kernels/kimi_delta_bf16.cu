@@ -52,6 +52,18 @@ extern "C" __global__ void libmir_cuda_kimi_delta_gates_bf16(
   }
 }
 
+// The update sigmoid(b) of every head (`b` `[tokens, heads]`), without
+// materializing per-channel decay when the chunked prefill computes decay
+// directly from `decay_projection`.
+extern "C" __global__ void libmir_cuda_kimi_delta_update_bf16(
+    const __nv_bfloat16* beta, float* update, unsigned int tokens,
+    unsigned int heads) {
+  const unsigned long long index =
+      static_cast<unsigned long long>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (index >= static_cast<unsigned long long>(tokens) * heads) return;
+  update[index] = 1.0f / (1.0f + expf(-__bfloat162float(beta[index])));
+}
+
 __device__ __forceinline__ float kimi_delta_warp_sum(float value) {
   for (int offset = 16; offset > 0; offset >>= 1) {
     value += __shfl_down_sync(0xffffffffu, value, offset);

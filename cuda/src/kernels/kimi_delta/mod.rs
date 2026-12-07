@@ -14,6 +14,7 @@ use super::geometry::{narrow, product, require};
 use crate::{Error, Result};
 
 mod chunked;
+mod gates;
 mod recurrence;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
@@ -30,6 +31,12 @@ cuda_export!(
         decay_projection: &DeviceBuffer<bf16>, beta: &DeviceBuffer<bf16>,
         a_log: &DeviceBuffer<f32>, dt_bias: &DeviceBuffer<f32>, decay: &mut DeviceBuffer<f32>,
         update: &mut DeviceBuffer<f32>, tokens: u32, heads: u32, key_dim: u32,
+    )
+);
+
+cuda_export!(
+    UpdateKernel = "libmir_cuda_kimi_delta_update_bf16"(
+        beta: &DeviceBuffer<bf16>, update: &mut DeviceBuffer<f32>, tokens: u32, heads: u32,
     )
 );
 
@@ -116,6 +123,7 @@ pub struct KimiDeltaGateInputs<'a> {
 pub struct KimiDeltaKernels {
     interleave: TypedKernel<InterleaveKernel>,
     gates: TypedKernel<GatesKernel>,
+    update: TypedKernel<UpdateKernel>,
     /// One value column per warp: decode, where rows supply the warps.
     recurrence: TypedKernel<RecurrenceKernel>,
     /// Two value columns per warp, sharing every token's loads: prefill.
@@ -139,6 +147,7 @@ impl KimiDeltaKernels {
         Ok(Self {
             interleave: module.kernel()?,
             gates: module.kernel()?,
+            update: module.kernel()?,
             recurrence: module.kernel()?,
             recurrence_tiled: module.kernel()?,
             norm_gate: module.kernel()?,
@@ -185,44 +194,6 @@ impl KimiDeltaKernels {
                 narrow(tokens)?,
                 narrow(key_width)?,
                 narrow(value_width)?,
-            ),
-        )?)
-    }
-
-    /// The decay of every key channel and the update of every head.
-    pub fn gates(
-        &self,
-        stream: &Stream,
-        inputs: KimiDeltaGateInputs<'_>,
-        decay: &mut DeviceBuffer<f32>,
-        update: &mut DeviceBuffer<f32>,
-        tokens: usize,
-    ) -> Result<()> {
-        if tokens == 0 {
-            return Err(Error::InvalidDecoderKernel("empty Kimi Delta gates"));
-        }
-        let channels = self.spec.channels()?;
-        let decays = product(tokens, channels)?;
-        let heads = product(tokens, self.spec.heads)?;
-        require("Kimi Delta decay projection", decays, inputs.decay_projection.len())?;
-        require("Kimi Delta beta", heads, inputs.beta.len())?;
-        require("Kimi Delta A log", self.spec.heads, inputs.a_log.len())?;
-        require("Kimi Delta time bias", channels, inputs.dt_bias.len())?;
-        require("Kimi Delta decay", decays, decay.len())?;
-        require("Kimi Delta update", heads, update.len())?;
-        Ok(self.gates.launch(
-            stream,
-            LaunchConfig::for_elements(decays, ELEMENTWISE_THREADS)?,
-            (
-                inputs.decay_projection,
-                inputs.beta,
-                inputs.a_log,
-                inputs.dt_bias,
-                decay,
-                update,
-                narrow(tokens)?,
-                narrow(self.spec.heads)?,
-                narrow(self.spec.key_dim)?,
             ),
         )?)
     }

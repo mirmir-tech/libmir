@@ -77,9 +77,11 @@ impl LoadedModel {
             largest_context = largest_context.max(bytes);
         }
         let scores = self.materialized_score_bytes(batch, sequence, context)?;
+        let latent_expansion = self.latent_expansion_bytes(batch, sequence, context)?;
         let workspace = largest_context
             .checked_mul(PACKED_PREFILL_WORKSPACE_COPIES)
             .and_then(|bytes| bytes.checked_add(scores))
+            .and_then(|bytes| bytes.checked_add(latent_expansion))
             .ok_or(EngineError::ShapeOverflow)?;
         let reserve = (usable / PACKED_PREFILL_RESERVE_DIVISOR).max(PACKED_PREFILL_MINIMUM_RESERVE);
         let fits = memory

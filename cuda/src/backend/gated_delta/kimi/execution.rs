@@ -2,6 +2,7 @@ use mircuda::{DeviceBuffer, bf16};
 
 use super::{
     KimiDeltaLayerConfig, KimiDeltaLayerWeights,
+    project::GateComputation,
     scratch::{KimiDeltaScratch, KimiDeltaScratchKey},
     weights::KimiDeltaProjections,
 };
@@ -161,12 +162,17 @@ impl CudaKimiDeltaExecution {
         let shared = self.scratch.clone_handle();
         let mut guard = shared.lock()?;
         let scratch = &mut *guard;
-        self.project(scratch, input)?;
+        let gates = if self.chunked.is_some() && self.tokens >= CHUNKED_MIN_TOKENS {
+            GateComputation::UpdateOnly
+        } else {
+            GateComputation::DecayAndUpdate
+        };
+        self.project(scratch, input, gates)?;
         self.convolve(scratch, state, 0, self.tokens)?;
         if self.config.head_dim != FUSED_CONV_HEAD_DIM {
             self.split_normalize(scratch)?;
         }
-        self.recur(scratch, state, 0, self.tokens)?;
+        self.recur(scratch, state, 0, self.tokens, gates)?;
         self.finish(scratch, output)
     }
 

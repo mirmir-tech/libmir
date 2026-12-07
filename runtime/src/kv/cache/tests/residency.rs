@@ -167,8 +167,16 @@ fn a_short_prompt_moves_a_long_prompts_continuation_out_of_its_way() -> Result<(
     assert_eq!(
         moves,
         [
-            BlockMove { from: BlockId(2), to: BlockId(6) },
-            BlockMove { from: BlockId(3), to: BlockId(7) },
+            BlockMove {
+                from: BlockId(2),
+                to: BlockId(6),
+                to_generation: 1
+            },
+            BlockMove {
+                from: BlockId(3),
+                to: BlockId(7),
+                to_generation: 1
+            },
         ]
     );
     let probe = cache.probe_prefix(&gemma, &[0, 1, 2, 3, 4, 5]);

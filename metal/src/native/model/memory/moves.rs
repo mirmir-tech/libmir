@@ -1,4 +1,4 @@
-use runtime::kv::{BlockId, BlockMove};
+use runtime::kv::{BlockMove, FreedBlock};
 
 use super::{LoadedModel, memory_stats, pressure::prefix_reclamation_needed};
 use crate::native::error::Result;
@@ -11,7 +11,7 @@ impl LoadedModel {
     pub(in crate::native) fn move_blocks(
         &self,
         moves: &[BlockMove],
-        freed: &[BlockId],
+        freed: &[FreedBlock],
     ) -> Result<()> {
         let arenas = self.stream.paged_arenas();
         arenas.note_freed(freed)?;
@@ -20,7 +20,7 @@ impl LoadedModel {
             arenas.move_pages(moves, maximum, &self.stream)?;
             self.stream.eval_many_with_paged_arenas(&[])?;
         }
-        if arenas.holds_freed()? && prefix_reclamation_needed(memory_stats()?) {
+        if arenas.can_release_heap()? && prefix_reclamation_needed(memory_stats()?) {
             // Flush any pending lazy paged-arena graphs and wait for queued
             // work before unmapping freed tiles.
             if moves.is_empty() {

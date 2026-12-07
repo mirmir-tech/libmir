@@ -140,6 +140,7 @@ fn wave(model: &mut LoadedModel, seeds: &[u32], cached: bool) -> Result<Vec<Deco
                     sampling: SamplingLogits::None,
                     speculation: None,
                     blocks: row.request.block_table.blocks().to_vec(),
+                    block_generations: row.request.block_table.generations().to_vec(),
                 })
             })
             .collect();

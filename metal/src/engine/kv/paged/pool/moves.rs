@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use runtime::kv::BlockMove;
 
 use super::{ArenaPages, PagedArenaPool, freed::lock_arena};
-use crate::engine::{Array, Error, Result, Stream};
+use crate::engine::{Array, BlockMoveError, Error, Result, Stream};
 
 impl PagedArenaPool {
     /// Copies the pages of every moved block to its new block in each layer
@@ -28,6 +28,7 @@ impl PagedArenaPool {
         let count = i32::try_from(moves.len())?;
         let sources = moves.iter().map(|moved| moved.from.0).collect::<Vec<_>>();
         let targets = moves.iter().map(|moved| moved.to.0).collect::<Vec<_>>();
+        let target_generations = moves.iter().map(|moved| moved.to_generation).collect::<Vec<_>>();
         validate_disjoint(&sources, &targets)?;
         let source_ids = Array::from_u32(&sources, &[count])?;
         let target_ids = Array::from_u32(&targets, &[count])?;
@@ -43,7 +44,7 @@ impl PagedArenaPool {
         };
         for arena in arenas {
             let mut arena = lock_arena(&arena)?;
-            if arena.provide(&targets, maximum, stream)? {
+            if arena.provide(&targets, &target_generations, maximum, stream)? {
                 self.note_outgrown();
             }
             for &source in &sources {
@@ -79,11 +80,11 @@ fn validate_disjoint(sources: &[u32], targets: &[u32]) -> Result<()> {
     let mut seen_targets = HashSet::with_capacity(targets.len());
     for &target in targets {
         if !seen_targets.insert(target) {
-            return Err(Error::InvalidModel("duplicate target block in page move".into()));
+            return Err(BlockMoveError::DuplicateTarget.into());
         }
     }
     if sources.iter().any(|source| seen_targets.contains(source)) {
-        return Err(Error::InvalidModel("overlapping source and target in page move".into()));
+        return Err(BlockMoveError::OverlappingSourceAndTarget.into());
     }
     Ok(())
 }

@@ -1,6 +1,9 @@
 use mircuda::{DeviceBuffer, bf16};
 
-use super::execution::{CudaKimiDeltaExecution, FUSED_CONV_HEAD_DIM};
+use super::{
+    execution::{CHUNKED_MIN_TOKENS, CudaKimiDeltaExecution, FUSED_CONV_HEAD_DIM},
+    project::GateComputation,
+};
 use crate::{
     Error, Result,
     backend::gated_delta::{CudaGatedDeltaState, RowSegment, row_segments},
@@ -29,11 +32,18 @@ impl CudaKimiDeltaExecution {
         for state in states.iter() {
             self.validate(input, state, output)?;
         }
+        let segments = row_segments(states, counts)?;
+        let gates = if self.chunked.is_some()
+            && segments.iter().any(|segment| segment.count >= CHUNKED_MIN_TOKENS)
+        {
+            GateComputation::UpdateOnly
+        } else {
+            GateComputation::DecayAndUpdate
+        };
         let shared = self.scratch.clone_handle();
         let mut guard = shared.lock()?;
         let scratch = &mut *guard;
-        self.project(scratch, input)?;
-        let segments = row_segments(states, counts)?;
+        self.project(scratch, input, gates)?;
         for RowSegment { row, offset, count, checkpoint } in segments.iter().copied() {
             let state = &mut *states[row];
             self.convolve(scratch, state, offset, count)?;
@@ -46,7 +56,7 @@ impl CudaKimiDeltaExecution {
         }
         for RowSegment { row, offset, count, checkpoint } in segments {
             let state = &mut *states[row];
-            self.recur(scratch, state, offset, count)?;
+            self.recur(scratch, state, offset, count, gates)?;
             if checkpoint {
                 state.stage_state()?;
             }

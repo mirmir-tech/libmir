@@ -3,7 +3,8 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use runtime::kv::BlockId;
+use mirtal::memory::SparseReleaseProbe;
+use runtime::kv::FreedBlock;
 
 use super::{Arena, PagedArenaPool, backing::Backing};
 use crate::engine::{Error, Result};
@@ -27,29 +28,30 @@ impl PagedArenaPool {
     }
 
     /// Records `blocks` the runtime freed in every sparse arena.
-    pub(crate) fn note_freed(&self, blocks: &[BlockId]) -> Result<()> {
+    pub(crate) fn note_freed(&self, blocks: &[FreedBlock]) -> Result<()> {
         if blocks.is_empty() {
             return Ok(());
         }
-        let blocks = blocks.iter().map(|block| block.0).collect::<Vec<_>>();
         for arena in self.arena_handles()? {
             let mut arena = lock_arena(&arena)?;
             if let Backing::Sparse(sparse) = &mut arena.backing {
-                sparse.note_freed(&blocks)?;
+                sparse.note_freed(blocks)?;
             }
         }
         Ok(())
     }
 
-    /// Whether a sparse arena still maps blocks the runtime freed.
-    pub(crate) fn holds_freed(&self) -> Result<bool> {
+    /// Whether unmapping the currently freed blocks across this model's sparse
+    /// arenas would empty at least one shared placement heap.
+    pub(crate) fn can_release_heap(&self) -> Result<bool> {
+        let mut probe = SparseReleaseProbe::new();
         for arena in self.arena_handles()? {
             let arena = lock_arena(&arena)?;
-            if matches!(&arena.backing, Backing::Sparse(sparse) if sparse.has_freed()) {
-                return Ok(true);
+            if let Backing::Sparse(sparse) = &arena.backing {
+                sparse.add_to_release_probe(&mut probe)?;
             }
         }
-        Ok(false)
+        Ok(probe.frees_heap())
     }
 
     /// Unmaps the memory of freed blocks in every sparse arena. No work using

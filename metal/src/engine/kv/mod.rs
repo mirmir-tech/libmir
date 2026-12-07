@@ -145,8 +145,18 @@ impl KvCache {
         token_len: Option<usize>,
         stream: &Stream,
     ) -> Result<()> {
+        self.bind_blocks_with_generations(blocks, &[], token_len, stream)
+    }
+
+    pub fn bind_blocks_with_generations(
+        &mut self,
+        blocks: &[BlockId],
+        generations: &[u64],
+        token_len: Option<usize>,
+        stream: &Stream,
+    ) -> Result<()> {
         if let KvStorage::Paged(pages) = &mut self.storage {
-            pages.bind_blocks(blocks, stream)?;
+            pages.bind_blocks_with_generations(blocks, generations, stream)?;
             if let Some(tokens) = token_len {
                 self.offset = tokens;
                 self.history = None;

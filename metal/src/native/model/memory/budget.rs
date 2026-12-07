@@ -1,9 +1,12 @@
 use architecture::{CacheLayout, LayerCacheKind};
-use models::semantic::MixerSpec;
+use models::semantic::{DecoderLayerSpec, MixerSpec};
 use runtime::kv::KvStorageSpec;
 
 use super::LoadedModel;
-use crate::{engine::Error as EngineError, native::error::Result};
+use crate::{
+    engine::{Error as EngineError, prefers_expanded_attention},
+    native::error::Result,
+};
 
 /// The widest head MLX's fused attention takes in prefill.
 const FUSED_PREFILL_MAX_HEAD_DIM: usize = 256;
@@ -11,6 +14,11 @@ const FUSED_PREFILL_MAX_HEAD_DIM: usize = 256;
 const SCORE_COPIES: usize = 2;
 /// Target score block budget in expanded latent attention (512 MiB).
 const LATENT_SCORE_BLOCK_BYTES: usize = 512 * 1024 * 1024;
+/// Expanded latent attention materializes `content_keys` (`nope`),
+/// `rotary_keys` (`rope`), their concatenated `keys` (`nope + rope`), and
+/// `values` (`value`) in BF16 simultaneously.
+const EXPANDED_KEY_COPIES: usize = 2;
+const BF16_BYTES: usize = size_of::<u16>();
 
 impl LoadedModel {
     /// The scores and probabilities a packed prefill step holds at once for
@@ -61,6 +69,25 @@ impl LoadedModel {
         Ok(largest)
     }
 
+    /// Transient BF16 bytes materialized by the widest latent-attention layer
+    /// when `sequence` queries over `context` tokens take the expanded path.
+    pub(super) fn latent_expansion_bytes(
+        &self,
+        batch: usize,
+        sequence: usize,
+        context: usize,
+    ) -> Result<usize> {
+        let Some(contract) = self.info.contract.as_ref() else {
+            return Ok(0);
+        };
+        latent_expansion_workspace_bytes(
+            &contract.semantic.decoder.layers,
+            batch,
+            sequence,
+            context,
+        )
+    }
+
     /// K/V bytes of `tokens`: what a prefix snapshot of them is charged
     /// against the prefix cache's budget.
     pub(crate) fn estimated_prefix_bytes(&self, tokens: usize) -> Result<usize> {
@@ -89,6 +116,33 @@ impl LoadedModel {
         }
         Ok(total)
     }
+}
+
+pub(super) fn latent_expansion_workspace_bytes(
+    layers: &[DecoderLayerSpec],
+    batch: usize,
+    sequence: usize,
+    context: usize,
+) -> Result<usize> {
+    if !prefers_expanded_attention(sequence, context) {
+        return Ok(0);
+    }
+    let mut largest = 0_usize;
+    for layer in layers {
+        if let MixerSpec::LatentAttention(latent) = &layer.mixer {
+            let key_width = latent
+                .nope_head_dim
+                .checked_add(latent.rope_head_dim)
+                .ok_or(EngineError::ShapeOverflow)?;
+            let width = key_width
+                .checked_mul(EXPANDED_KEY_COPIES)
+                .and_then(|keys| keys.checked_add(latent.value_head_dim))
+                .ok_or(EngineError::ShapeOverflow)?;
+            let bytes = checked_product(&[batch, latent.query_heads, context, width, BF16_BYTES])?;
+            largest = largest.max(bytes);
+        }
+    }
+    Ok(largest)
 }
 
 fn checked_product(factors: &[usize]) -> Result<usize> {

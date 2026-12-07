@@ -64,14 +64,17 @@ impl KvCache {
         let mut table = BlockTable::with_block_size(self.config.block_size);
         if let Some(start) = self.placement(count, after) {
             for id in (start..).take(count) {
-                table.push(self.take(BlockId(id))?);
+                let block = self.take(BlockId(id))?;
+                let generation = self.block(block)?.generation();
+                table.push_with_generation(block, generation);
             }
             return Ok(table);
         }
         let mut last = after;
         for _ in 0..count {
             let block = self.allocate_after(last)?;
-            table.push(block);
+            let generation = self.block(block)?.generation();
+            table.push_with_generation(block, generation);
             last = Some(block);
         }
         Ok(table)
@@ -172,7 +175,6 @@ impl KvCache {
         if !self.free.remove(&id) {
             return Err(RuntimeError::KvCache("KV block is not free".into()));
         }
-        let _reclaimed = self.freed.remove(&id);
         self.resident = self.resident.max(id.0.saturating_add(1));
         self.block_mut(id)?.allocate();
         Ok(id)

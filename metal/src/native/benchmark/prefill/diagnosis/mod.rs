@@ -148,6 +148,7 @@ fn diagnose(
                     sampling: SamplingLogits::None,
                     speculation: None,
                     blocks: Vec::new(),
+                    block_generations: Vec::new(),
                 })
             })
             .collect::<Result<Vec<_>>>()?;

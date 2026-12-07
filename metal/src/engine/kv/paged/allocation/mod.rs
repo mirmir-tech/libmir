@@ -1,4 +1,4 @@
-use super::{PagedStore, Storage, lock, single_run};
+use super::{PagedStore, Storage, lock};
 use crate::engine::{Array, Error, Result, Stream};
 
 const PAGE_TABLE_STEP: usize = 64;
@@ -27,7 +27,12 @@ pub(super) fn ensure(
         let (arena_capacity, initial_ids) = {
             let mut guard = lock(&arena)?;
             let ids = desired_page_ids(store, &[], needed, &mut guard)?;
-            if guard.provide(&ids, store.capacity, stream)? {
+            let generations = if store.bound_blocks.is_some() {
+                store.bound_generations.as_slice()
+            } else {
+                &[]
+            };
+            if guard.provide(&ids, generations, store.capacity, stream)? {
                 store.pool.note_outgrown();
             }
             let cap = guard.capacity;
@@ -51,7 +56,12 @@ pub(super) fn ensure(
         let storage = store.storage.as_ref().ok_or(Error::NullHandle("paged storage"))?;
         let mut guard = lock(&storage.arena)?;
         let ids = desired_page_ids(store, &storage.page_ids, needed, &mut guard)?;
-        if guard.provide(&ids, store.capacity, stream)? {
+        let generations = if store.bound_blocks.is_some() {
+            store.bound_generations.as_slice()
+        } else {
+            &[]
+        };
+        if guard.provide(&ids, generations, store.capacity, stream)? {
             store.pool.note_outgrown();
         }
         let cap = guard.capacity;
@@ -175,4 +185,9 @@ fn page_table(ids: &[u32], capacity: usize) -> Result<Array> {
         (0..capacity).map(u32::try_from).collect::<std::result::Result<Vec<_>, _>>()?;
     values[..ids.len()].copy_from_slice(ids);
     Array::from_u32(&values, &[i32::try_from(capacity)?])
+}
+
+/// Whether `page_ids` name consecutive physical pages.
+pub(super) fn single_run(page_ids: &[u32]) -> bool {
+    page_ids.windows(2).all(|pair| pair[0].checked_add(1) == Some(pair[1]))
 }

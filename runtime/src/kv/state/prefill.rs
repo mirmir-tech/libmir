@@ -75,7 +75,8 @@ impl KvSessionState {
         let missing_blocks = capacity_blocks.saturating_sub(probe.cached_blocks.len());
         let mut table = BlockTable::with_block_size(cache.block_size());
         for block in probe.cached_blocks.iter().copied() {
-            table.push(block);
+            let generation = cache.block_generation(block)?;
+            table.push_with_generation(block, generation);
         }
         table.set_token_len(probe.cached_tokens);
         self.table = table;
@@ -106,11 +107,15 @@ impl KvSessionState {
         let missing_blocks = plan.capacity_blocks.saturating_sub(self.table.blocks().len());
         let (allocated, moves) = cache
             .allocate_blocks_relocating(missing_blocks, self.table.blocks().last().copied())?;
-        self.block_moves = moves;
-        self.freed_blocks.extend(cache.take_freed());
-        for block in allocated.blocks().iter().copied() {
-            self.table.push(block);
+        for moved in &moves {
+            cache.mark_reused_by(&self.model, moved.to);
         }
+        for (&block, &generation) in allocated.blocks().iter().zip(allocated.generations()) {
+            cache.mark_reused_by(&self.model, block);
+            self.table.push_with_generation(block, generation);
+        }
+        self.block_moves = moves;
+        self.freed_blocks.extend(cache.take_freed(&self.model));
         self.table.set_token_len(self.tokens.len());
         Ok(KvPrefillStep {
             session_id: plan.session_id,

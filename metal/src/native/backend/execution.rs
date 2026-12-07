@@ -136,10 +136,11 @@ pub(super) fn execute_decode(
     started: Instant,
 ) -> Result<DecodeOutput> {
     let executing = Instant::now();
-    let native = loaded.decode_with_blocks(
+    let native = loaded.decode_with_block_generations(
         session_id,
         token_id,
         block_table.blocks(),
+        block_table.generations(),
         execution_sampling.clone(),
     )?;
     let output = output::materialize(loaded, native, sampling_logits);

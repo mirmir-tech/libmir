@@ -36,6 +36,7 @@ fn pressure_releases_optional_history_and_preserves_nonempty_prefix_cache() -> R
                     sampling: SamplingLogits::None,
                     speculation: None,
                     blocks: Vec::new(),
+                    block_generations: Vec::new(),
                 });
             }
         }

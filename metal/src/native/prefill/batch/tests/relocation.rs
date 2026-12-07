@@ -57,8 +57,11 @@ fn moved_blocks_keep_a_long_prompts_continuation() -> Result<()> {
     short[16..].iter_mut().for_each(|token| *token = (*token + 7) % 64);
     let (expected, _) = logits(&mut model, &long, &[10, 11, 12, 13], 0)?;
     logits(&mut model, &long, &[0, 1, 2, 3], 0)?;
-    let moves = [(1, 4), (2, 5), (3, 6)]
-        .map(|(from, to)| BlockMove { from: BlockId(from), to: BlockId(to) });
+    let moves = [(1, 4), (2, 5), (3, 6)].map(|(from, to)| BlockMove {
+        from: BlockId(from),
+        to: BlockId(to),
+        to_generation: 1,
+    });
     model.move_blocks(&moves, &[])?;
     logits(&mut model, &short, &[0, 1, 2], 16)?;
     let (resumed, prefix) = logits(&mut model, &long, &[0, 4, 5, 6], 48)?;

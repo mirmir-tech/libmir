@@ -27,6 +27,24 @@ use crate::engine::{
     binding::BoundLinear, paged_attention_min_context,
 };
 
+/// Minimum query-to-history ratio (`NUMERATOR / DENOMINATOR`) at which
+/// expanding cached latents into per-head keys and values amortizes over the
+/// absorbed path (`sequence * DENOMINATOR >= history * NUMERATOR`).
+///
+/// Short follow-ups against a long history (e.g. 20 tokens at 32k context)
+/// stay absorbed to avoid materializing per-head expanded K/V transients.
+const EXPANDED_QUERY_HISTORY_NUMERATOR: usize = 1;
+const EXPANDED_QUERY_HISTORY_DENOMINATOR: usize = 64;
+
+/// Whether `sequence` queries attending over `history` total tokens should use
+/// the expanded per-head path rather than absorbed latent attention.
+#[must_use]
+pub const fn prefers_expanded_attention(sequence: usize, history: usize) -> bool {
+    sequence > 1
+        && sequence.saturating_mul(EXPANDED_QUERY_HISTORY_DENOMINATOR)
+            >= history.saturating_mul(EXPANDED_QUERY_HISTORY_NUMERATOR)
+}
+
 #[derive(Debug)]
 pub struct LatentAttention {
     query: LatentQuery,
@@ -116,13 +134,15 @@ impl LatentAttention {
             PagedContextMode::View,
         )?;
         let history = LatentRow::join(&context.keys, &context.values, stream)?;
+        let history_tokens = usize::try_from(history.shape()?[2])?;
+        let sequence_tokens = usize::try_from(sequence)?;
         let (history_latent, history_rotary) = self.row.split(&history, stream)?;
         let mask = match context.mask.as_ref() {
             Some(mask) => mirtal::AttentionMask::Array(mask.native()),
             None if causal && sequence > 1 => mirtal::AttentionMask::Causal,
             None => mirtal::AttentionMask::None,
         };
-        if sequence > 1 {
+        if prefers_expanded_attention(sequence_tokens, history_tokens) {
             let attended = self.expanded(
                 [&content_query, &rotary_query],
                 [&history_latent, &history_rotary],

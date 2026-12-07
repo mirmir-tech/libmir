@@ -31,6 +31,7 @@ impl Arena {
     pub(in crate::engine::kv::paged) fn provide(
         &mut self,
         blocks: &[u32],
+        generations: &[u64],
         maximum: usize,
         stream: &Stream,
     ) -> Result<bool> {
@@ -40,7 +41,7 @@ impl Arena {
                 self.grow(required, maximum, stream)
             },
             Backing::Sparse(sparse) => {
-                let _mapped = sparse.commit(&mut self.pages, blocks, stream)?;
+                let _mapped = sparse.commit(&mut self.pages, blocks, generations, stream)?;
                 Ok(false)
             },
         }
