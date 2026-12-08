@@ -7,7 +7,7 @@ use super::{LatentAttentionSpec, LatentAttentionWorkspace};
 use crate::{Error, Result, kernels::geometry::product};
 
 /// How a checkpoint stores the per-head key and value up-projections.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum LatentUpLayout {
     /// `kv_b_proj`: `[heads · (nope + value), latent]`.
     Fused,

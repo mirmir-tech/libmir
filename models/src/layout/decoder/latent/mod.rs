@@ -28,7 +28,9 @@ pub struct LatentAttentionConfig {
     /// Width of the rotary query/key part; the key part is shared by heads.
     pub rope_head_dim: usize,
     pub value_head_dim: usize,
-    pub rotary_pairing: RotaryPairing,
+    /// How the rotary part's rows pair up; `None` when it is never rotated
+    /// (Kimi Linear's `mla_use_nope`), its rows then attending like the rest.
+    pub rotary_pairing: Option<RotaryPairing>,
     /// Softmax scale, including `YaRN`'s `mscale_all_dim` correction.
     pub scale: f64,
     /// `llama_4_scaling_beta` over `original_max_position_embeddings`.

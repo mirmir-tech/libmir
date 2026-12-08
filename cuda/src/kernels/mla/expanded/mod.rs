@@ -9,12 +9,14 @@
 
 mod context;
 mod execute;
+mod segments;
+mod windows;
 
 use std::collections::HashMap;
 
 use mircuda::{
-    Context, CublasGemmOperand, CublasGemmPlan, CublasGemmSpec, DeviceBuffer, FmhaBf16Plan,
-    FmhaBf16Spec, MemoryPool, Stream, bf16,
+    Compiler, Context, CublasGemmOperand, CublasGemmPlan, CublasGemmSpec, DeviceBuffer,
+    FmhaBf16Plan, FmhaBf16Spec, MemoryPool, Stream, bf16,
 };
 
 use super::{LatentAttentionSpec, LatentUpLayout};
@@ -23,6 +25,12 @@ use crate::{Error, Result, kernels::geometry::product};
 /// Context rows the expansion plans round up to, and the page size the
 /// fused attention reads the expanded keys and values in.
 const CONTEXT_ROWS: usize = 64;
+/// Elements in [`LatentExpansionBuffers::starts`]: `[q0, q1, ctx_len, c0, c1]`.
+const STARTS_LEN: usize = 5;
+const REGIONS_BASE: usize = 1;
+const EXPANDED_KV_COPIES: usize = 2;
+const QUERY_AND_OUTPUT_COPIES: usize = 2;
+const STATISTICS_BUFFERS: usize = 2;
 
 /// Plans of expanded attention for one layer geometry.
 #[derive(Debug)]
@@ -36,6 +44,8 @@ pub struct LatentExpansion {
     attention: FmhaBf16Plan,
     /// Key and value up-projection plans by padded context rows.
     plans: HashMap<usize, [CublasGemmPlan<bf16, bf16>; 2]>,
+    /// Combine the windows of a context longer than the capacity.
+    window_kernels: windows::WindowKernels,
     context: Context,
 }
 
@@ -59,15 +69,19 @@ pub struct LatentExpansionBuffers {
     table: DeviceBuffer<u32>,
     /// Sequences one launch holds.
     sequences: usize,
-    /// `[queries, heads]` softmax statistics.
+    /// `[heads, queries]` softmax statistics.
     statistics: DeviceBuffer<f32>,
+    /// `[queries, heads, value_dim]` outputs and `[heads, queries]`
+    /// log-sum-exps of the context windows so far.
+    merged: DeviceBuffer<f32>,
+    merged_statistics: DeviceBuffer<f32>,
 }
 
 impl LatentExpansion {
     /// Plans for contexts of up to `capacity` tokens; `None` when no fused
     /// attention width holds the query/key and value widths.
     pub fn new(
-        context: &Context,
+        (context, compiler): (&Context, &Compiler),
         stream: &Stream,
         spec: LatentAttentionSpec,
         layout: LatentUpLayout,
@@ -87,6 +101,7 @@ impl LatentExpansion {
             capacity: capacity.div_ceil(CONTEXT_ROWS) * CONTEXT_ROWS,
             attention: FmhaBf16Plan::new(context, stream, attention)?,
             plans: HashMap::new(),
+            window_kernels: windows::WindowKernels::compile(compiler)?,
             context: context.clone(),
         }))
     }
@@ -101,8 +116,13 @@ impl LatentExpansion {
     ) -> usize {
         let head_rows = spec.heads * head_dim(spec).unwrap_or(0);
         let pages = capacity.div_ceil(CONTEXT_ROWS);
-        2 * (capacity * (spec.row_width() + 2 * head_rows) + 2 * queries * head_rows)
-            + 4 * (6 + sequences * (pages + 1) + queries * spec.heads)
+        let bf16_elements = capacity * (spec.row_width() + EXPANDED_KV_COPIES * head_rows)
+            + QUERY_AND_OUTPUT_COPIES * queries * head_rows;
+        let u32_elements = STARTS_LEN + REGIONS_BASE + sequences * (pages + 1);
+        let f32_elements = queries * spec.heads * (spec.value_dim + STATISTICS_BUFFERS);
+        bf16_elements * size_of::<bf16>()
+            + u32_elements * size_of::<u32>()
+            + f32_elements * size_of::<f32>()
     }
 
     /// Context tokens one expansion holds.
@@ -140,11 +160,13 @@ impl LatentExpansion {
             } else {
                 None
             },
-            starts: pool.allocate(stream, 5)?,
-            regions: pool.allocate(stream, sequences + 1)?,
+            starts: pool.allocate(stream, STARTS_LEN)?,
+            regions: pool.allocate(stream, sequences + REGIONS_BASE)?,
             table: pool.allocate(stream, product(sequences, pages)?)?,
             sequences,
             statistics: pool.allocate(stream, product(queries, spec.heads)?)?,
+            merged: pool.allocate(stream, product(queries, spec.heads * spec.value_dim)?)?,
+            merged_statistics: pool.allocate(stream, product(queries, spec.heads)?)?,
         })
     }
 
@@ -187,11 +209,34 @@ impl LatentExpansion {
 }
 
 /// The fused attention width for the query/key and value widths: paged
-/// `FlashAttention` 2 runs 64-, 128- and 256-wide heads (the 192-wide
-/// `DeepSeek` keys pad to 256); wider geometries keep absorbed attention.
+/// `FlashAttention` 2 runs 64-, 128-, 192- and 256-wide heads; wider
+/// geometries keep absorbed attention.
+const PAGED_HEAD_DIMS: [usize; 4] = [64, 128, 192, 256];
+
+impl LatentExpansionBuffers {
+    pub(super) fn check_window_capacity(
+        &self,
+        token_heads: usize,
+        elements: usize,
+        values: usize,
+    ) -> Result<()> {
+        let valid = self.sequences > 0
+            && self.queries.len() >= elements
+            && self.statistics.len() >= token_heads
+            && self.merged.len() >= values
+            && self.merged_statistics.len() >= token_heads
+            && self.output.as_ref().is_none_or(|out| out.len() >= elements);
+        if valid {
+            Ok(())
+        } else {
+            Err(Error::InvalidPagedKv("latent expansion buffers too small for windows"))
+        }
+    }
+}
+
 fn head_dim(spec: LatentAttentionSpec) -> Option<usize> {
     let width = (spec.nope_dim + spec.rope_dim).max(spec.value_dim);
-    [64, 128, 256].into_iter().find(|&dim| dim >= width)
+    PAGED_HEAD_DIMS.into_iter().find(|&dim| dim >= width)
 }
 
 const fn operand(leading: usize, stride: usize, transposed: bool) -> CublasGemmOperand {
@@ -199,3 +244,6 @@ const fn operand(leading: usize, stride: usize, transposed: bool) -> CublasGemmO
 }
 
 pub use execute::{LatentExpandedMetadata, LatentExpandedRow, LatentExpandedRows};
+pub use segments::{LatentSegment, LatentSegmentPlans, LatentSegmentedLaunch, latent_segments};
+#[cfg(all(test, target_os = "linux"))]
+pub(super) use windows::context_windows;

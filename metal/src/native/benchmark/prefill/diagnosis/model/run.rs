@@ -66,6 +66,7 @@ pub(super) fn run_budget_with_decode(
                 sampling: SamplingLogits::None,
                 speculation: None,
                 blocks: Vec::new(),
+                block_generations: Vec::new(),
             })
         })
         .collect::<Result<Vec<_>>>()?;

@@ -2,12 +2,12 @@ use mircuda::{DeviceBuffer, LaunchConfig, Stream, bf16};
 use models::semantic::QueryTemperature;
 
 use super::{
-    HEADS_PER_BLOCK, LatentAbsorption, LatentAttention, LatentAttentionWorkspace, LatentSplit,
-    LatentUpWeights, MMA_GROUPS, MMA_HEADS, MMA_THREADS, mma_shared,
+    HEADS_PER_BLOCK, LatentAbsorption, LatentAttention, LatentAttentionWorkspace, LatentPrepare,
+    LatentSplit, LatentUpWeights, MMA_GROUPS, MMA_HEADS, MMA_THREADS, mma_shared,
 };
 use crate::{
     Error, Result,
-    kernels::geometry::{narrow, product, require},
+    kernels::geometry::{narrow, product},
 };
 
 /// Layer constants and weights of one latent attention layer.
@@ -18,14 +18,22 @@ pub struct LatentAttentionLayer<'a> {
     /// Per-head key and value up-projections in the absorption plan's
     /// layout.
     pub up: LatentUpWeights<'a>,
-    /// `[rope_dim / 2]` rotary inverse frequencies, already `YaRN`-scaled.
-    pub inverse_frequencies: &'a DeviceBuffer<f32>,
+    /// The rotation of the rope part; `None` exactly when the spec has no
+    /// rotary pairing.
+    pub rotary: Option<LatentRotary<'a>>,
     pub epsilon: f32,
-    /// Factor on the rotary cosine and sine (`YaRN` `mscale` ratio).
-    pub rope_scale: f32,
     pub softmax_scale: f32,
     /// Position-dependent query scale on top of `softmax_scale`.
     pub temperature: Option<QueryTemperature>,
+}
+
+/// The rotation of a latent attention layer's rope part.
+#[derive(Clone, Copy, Debug)]
+pub struct LatentRotary<'a> {
+    /// `[rope_dim / 2]` rotary inverse frequencies, already `YaRN`-scaled.
+    pub inverse_frequencies: &'a DeviceBuffer<f32>,
+    /// Factor on the rotary cosine and sine (`YaRN` `mscale` ratio).
+    pub scale: f32,
 }
 
 /// The paged latent cache one launch reads and extends.
@@ -150,8 +158,8 @@ impl LatentAttention {
         absorption.expand_output(stream, &layer.up, workspace, output)
     }
 
-    /// Stores every token's normalized latent and rotated key at its slot
-    /// and writes the rotated query part into the absorbed query rows.
+    /// Stores every token's normalized latent and (rotated) key at its slot
+    /// and writes the (rotated) query rope part into the absorbed query rows.
     pub(super) fn prepare_rows(
         &self,
         stream: &Stream,
@@ -162,72 +170,50 @@ impl LatentAttention {
         workspace: &mut LatentAttentionWorkspace,
     ) -> Result<()> {
         let spec = self.spec;
-        Ok(self.prepare.launch(
-            stream,
-            LaunchConfig {
-                grid: (narrow(tokens)?, 1, 1),
-                block: (256, 1, 1),
-                shared_memory_bytes: 0,
-            },
-            (
-                inputs.query,
-                inputs.latent,
-                layer.latent_norm,
-                inputs.positions,
-                layer.inverse_frequencies,
-                inputs.slot_mapping,
-                &mut workspace.query,
-                pages,
-                narrow(tokens)?,
-                narrow(spec.heads)?,
-                narrow(spec.nope_dim)?,
-                layer.epsilon,
-                layer.rope_scale,
-            ),
-        )?)
-    }
-
-    pub(super) fn validate(
-        &self,
-        tokens: usize,
-        absorption: &LatentAbsorption,
-        layer: &LatentAttentionLayer<'_>,
-        cache: &LatentCacheView<'_>,
-        inputs: &LatentAttentionInputs<'_>,
-        output: &DeviceBuffer<bf16>,
-    ) -> Result<()> {
-        let spec = self.spec;
-        // The semantic spec validates the window and beta; the kernels have
-        // no position offset.
-        let temperature = layer.temperature.is_none_or(|temperature| temperature.offset == 0);
-        if tokens == 0
-            || tokens > spec.max_queries
-            || !layer.softmax_scale.is_finite()
-            || !temperature
-        {
-            return Err(Error::InvalidPagedKv("invalid latent attention launch"));
+        let config = LaunchConfig {
+            grid: (narrow(tokens)?, 1, 1),
+            block: (256, 1, 1),
+            shared_memory_bytes: 0,
+        };
+        let geometry = (narrow(tokens)?, narrow(spec.heads)?, narrow(spec.nope_dim)?);
+        match (&self.prepare, layer.rotary) {
+            (LatentPrepare::Rotated(kernel), Some(rotary)) => kernel.launch(
+                stream,
+                config,
+                (
+                    inputs.query,
+                    inputs.latent,
+                    layer.latent_norm,
+                    inputs.positions,
+                    rotary.inverse_frequencies,
+                    inputs.slot_mapping,
+                    &mut workspace.query,
+                    pages,
+                    geometry.0,
+                    geometry.1,
+                    geometry.2,
+                    layer.epsilon,
+                    rotary.scale,
+                ),
+            )?,
+            (LatentPrepare::Unrotated(kernel), None) => kernel.launch(
+                stream,
+                config,
+                (
+                    inputs.query,
+                    inputs.latent,
+                    layer.latent_norm,
+                    inputs.slot_mapping,
+                    &mut workspace.query,
+                    pages,
+                    geometry.0,
+                    geometry.1,
+                    geometry.2,
+                    layer.epsilon,
+                ),
+            )?,
+            _ => return Err(Error::InvalidPagedKv("latent rotation differs from its kernels")),
         }
-        let rows = product(tokens, spec.heads)?;
-        require(
-            "latent query",
-            product(rows, spec.nope_dim + spec.rope_dim)?,
-            inputs.query.len(),
-        )?;
-        require("latent input", product(tokens, spec.row_width())?, inputs.latent.len())?;
-        require("latent positions", tokens, inputs.positions.len())?;
-        require("latent slot mapping", tokens, inputs.slot_mapping.len())?;
-        require("latent query sequences", tokens, inputs.query_sequences.len())?;
-        require("latent norm", spec.latent_rank, layer.latent_norm.len())?;
-        absorption.check(&layer.up)?;
-        let (key, value) = absorption.weight_lengths()?;
-        require("latent key up-projection", key, layer.up.key().len())?;
-        require("latent value up-projection", value, layer.up.value().len())?;
-        require("latent rotary frequencies", spec.rope_dim / 2, layer.inverse_frequencies.len())?;
-        if cache.table_stride == 0 {
-            return Err(Error::InvalidPagedKv("latent block tables have no columns"));
-        }
-        require("latent block tables", cache.table_stride, cache.block_tables.len())?;
-        require("latent pages", self.spec.page_bytes(1)?, cache.pages.len())?;
-        require("latent output", product(tokens, spec.heads * spec.value_dim)?, output.len())
+        Ok(())
     }
 }

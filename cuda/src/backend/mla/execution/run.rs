@@ -5,11 +5,16 @@ use mircuda::{DeviceBuffer, bf16};
 
 use super::{
     super::{LatentScratch, weights::QueryWeights},
-    CudaLatentAttentionExecution, LatentQuery, Placement, Query, bf16_buffer,
+    CudaLatentAttentionExecution, ExpandedExecution, LatentQuery, Placement, Query, bf16_buffer,
 };
 use crate::{
-    Error, PagedKvCache, Result,
-    kernels::{LatentAttentionInputs, LatentAttentionLayer, LatentCacheView},
+    CudaBackend, Error, PagedKvCache, Result,
+    kernels::{
+        LatentAbsorption, LatentAttention, LatentAttentionInputs, LatentAttentionLayer,
+        LatentAttentionWorkspace, LatentCacheView, LatentExpandedRow, LatentExpandedRows,
+        LatentExpansion, LatentExpansionBuffers, LatentRotary, LatentSegment,
+        LatentSegmentedLaunch, latent_segments,
+    },
 };
 
 impl CudaLatentAttentionExecution {
@@ -62,9 +67,11 @@ impl CudaLatentAttentionExecution {
         let layer = LatentAttentionLayer {
             latent_norm: bf16_buffer(&weights.key_value_norm)?,
             up: weights.up.weights(),
-            inverse_frequencies: &self.layer.inverse_frequencies,
+            rotary: self.layer.rotary.as_ref().map(|rotary| LatentRotary {
+                inverse_frequencies: &rotary.inverse_frequencies,
+                scale: rotary.scale,
+            }),
             epsilon: self.geometry.latent_epsilon,
-            rope_scale: self.geometry.rope_scale,
             softmax_scale: self.geometry.softmax_scale,
             temperature: self.geometry.temperature,
         };
@@ -80,43 +87,128 @@ impl CudaLatentAttentionExecution {
             slot_mapping: placement.slot_mapping,
             query_sequences: placement.sequences,
         };
-        // Sequences whose contexts fit the expansion and whose queries
-        // repay expanding them attend expanded; the rest stays absorbed.
-        match (placement.expanded, &mut self.expansion, expansion_buffers) {
-            (Some(rows), Some(expansion), Some(buffers))
-                if expansion.admits(buffers, rows.rows()) && repays(rows.rows()) =>
-            {
-                let scratch = (workspace, buffers);
-                self.attention.execute_expanded(
-                    &stream, expansion, &layer, cache, inputs, rows, scratch, attended,
-                )?;
-            },
-            _ => self.attention.execute(
-                &stream,
-                &mut self.absorption,
-                &layer,
-                cache,
-                inputs,
-                workspace,
-                attended,
-            )?,
-        }
+        attend(
+            (&self.backend, &self.attention, &mut self.absorption, &mut self.expanded),
+            &layer,
+            cache,
+            inputs,
+            placement.expanded,
+            (workspace, expansion_buffers.as_mut()),
+            attended,
+        )?;
         self.output.execute(attended, &mut scratch.attention)?;
         self.tail.execute(input, scratch, output)
     }
 }
 
-/// Whether expanding the sequences' contexts costs less than attending
-/// absorbed: expansion pays once per context row, absorbed attention per
-/// query and context row.
-fn repays(rows: &[crate::kernels::LatentExpandedRow]) -> bool {
-    let queries = rows.iter().map(|row| row.tokens).sum::<usize>();
-    let contexts = rows.iter().map(|row| row.context()).sum::<usize>();
-    queries * EXPANDED_QUERY_RATIO >= contexts
+fn attend(
+    (backend, attention, absorption, expanded_execution): (
+        &CudaBackend,
+        &LatentAttention,
+        &mut LatentAbsorption,
+        &mut Option<ExpandedExecution>,
+    ),
+    layer: &LatentAttentionLayer<'_>,
+    cache: LatentCacheView<'_>,
+    inputs: LatentAttentionInputs<'_>,
+    expanded_rows: Option<LatentExpandedRows<'_>>,
+    (workspace, expansion_buffers): (
+        &mut LatentAttentionWorkspace,
+        Option<&mut LatentExpansionBuffers>,
+    ),
+    attended: &mut DeviceBuffer<bf16>,
+) -> Result<()> {
+    let stream = backend.inner.stream.clone();
+    // Sequences whose queries repay expanding their contexts attend
+    // expanded: at once where the contexts fit the expansion, long
+    // sequences window by window; the rest stays absorbed.
+    match (expanded_rows, expanded_execution, expansion_buffers) {
+        (Some(rows), Some(expanded), Some(buffers))
+            if repays(rows.rows()) && expanded.expansion.admits(buffers, rows.rows()) =>
+        {
+            let scratch = (workspace, buffers);
+            attention.execute_expanded(
+                &stream,
+                &mut expanded.expansion,
+                layer,
+                cache,
+                inputs,
+                rows,
+                scratch,
+                attended,
+            )
+        },
+        (Some(rows), Some(expanded), Some(buffers))
+            if let Some(segments) =
+                segments_for(&expanded.expansion, attention.spec().block_size, rows.rows()) =>
+        {
+            let launch = LatentSegmentedLaunch {
+                context: &backend.inner.context,
+                stream: &stream,
+                attention,
+                layer,
+                rows: rows.rows(),
+                inputs,
+            };
+            let scratch = (workspace, buffers);
+            launch.execute(
+                &segments,
+                &mut expanded.segment_plans,
+                &mut expanded.expansion,
+                cache,
+                scratch,
+                attended,
+            )
+        },
+        _ => attention.execute(&stream, absorption, layer, cache, inputs, workspace, attended),
+    }
 }
 
-/// Context rows per query below which expanding repays. Over a 4096-token
-/// prefix expanded prefill overtakes absorbed between 128- and 256-token
-/// chunks on Mistral Small 4 (about 22 rows per query) and near 128 on
-/// DeepSeek-V2-Lite (about 34).
+/// Whether expanding the sequences' contexts costs less than attending
+/// absorbed. Expanding costs once per context row and saves on every query
+/// over it (expanded attention runs several times narrower), so it repays
+/// when the queries per context row, weighed by context, reach
+/// [`EXPANDED_MIN_QUERIES`]: one sequence's queries repay only its context.
+/// Contexts within [`EXPANDED_QUERY_RATIO`] rows per query expand as well,
+/// as short prompts always have.
+pub(super) fn repays(rows: &[LatentExpandedRow]) -> bool {
+    if rows.is_empty() {
+        return false;
+    }
+    let (queries, weighted, contexts) =
+        rows.iter()
+            .fold((0_usize, 0_usize, 0_usize), |(queries, weighted, contexts), row| {
+                let context = row.context();
+                (
+                    queries.saturating_add(row.tokens),
+                    weighted.saturating_add(context.saturating_mul(row.tokens)),
+                    contexts.saturating_add(context),
+                )
+            });
+    weighted >= contexts.saturating_mul(EXPANDED_MIN_QUERIES)
+        || queries.saturating_mul(EXPANDED_QUERY_RATIO) >= contexts
+}
+
+/// How `rows` split, when some attend in windows.
+fn segments_for(
+    expansion: &LatentExpansion,
+    block_size: usize,
+    rows: &[LatentExpandedRow],
+) -> Option<Vec<LatentSegment>> {
+    latent_segments(rows, |row| windows_repay(row) && expansion.windows(row, block_size).is_some())
+}
+
+/// Whether a row attends in windows of its own beside other rows.
+pub(super) const fn windows_repay(row: LatentExpandedRow) -> bool {
+    row.tokens >= EXPANDED_MIN_QUERIES
+}
+
+/// Queries from which expanding repays at any depth. Expanded prefill
+/// overtakes absorbed near 128-query chunks on DeepSeek-V2-Lite and between
+/// 128 and 256 on Mistral Small 4 (over a 4096-token prefix), and near 40
+/// on Kimi Linear (unrotated, 32 heads).
+const EXPANDED_MIN_QUERIES: usize = 128;
+
+/// Context rows per query within which expanding repays: about 22 on
+/// Mistral Small 4 and 34 on `DeepSeek-V2-Lite` over a 4096-token prefix.
 const EXPANDED_QUERY_RATIO: usize = 24;

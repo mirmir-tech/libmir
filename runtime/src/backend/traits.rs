@@ -1,12 +1,16 @@
-use std::time::Duration;
+use std::{num::NonZeroUsize, time::Duration};
 
 use async_trait::async_trait;
 use foundation::model::{ModelId, ModelManifest};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{DecodeBatchOutput, DecodeBatchRequest};
-use crate::{error::Result, kv::BlockTable, trace::ModelTrace};
+use super::{DecodeBatchOutput, DecodeBatchRequest, DeviceSampling, TokenMask};
+use crate::{
+    error::Result,
+    kv::{BlockMove, BlockTable, FreedBlock},
+    trace::ModelTrace,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelHandle {
@@ -37,8 +41,8 @@ pub struct CandidateLogitsTrace {
 pub enum SamplingLogits {
     None,
     Masked {
-        mask: super::TokenMask,
-        sampling: super::DeviceSampling,
+        mask: TokenMask,
+        sampling: DeviceSampling,
     },
     Full,
     TopK {
@@ -107,11 +111,14 @@ pub struct PrefillRequest {
     pub block_table: BlockTable,
     /// Cached blocks the runtime moved out of the table's way, whose K/V the
     /// backend copies from `from` to `to` before the prefill writes.
-    pub block_moves: Vec<crate::kv::BlockMove>,
+    pub block_moves: Vec<BlockMove>,
+    /// Blocks freed across the cache since the previous request, whose
+    /// storage a backend mapping blocks individually may give back.
+    pub freed_blocks: Vec<FreedBlock>,
     pub cached_tokens: usize,
     /// Maximum generated tokens, including the first prefill prediction;
     /// unknown for raw prefill.
-    pub generation_tokens: Option<std::num::NonZeroUsize>,
+    pub generation_tokens: Option<NonZeroUsize>,
     pub sampling_logits: SamplingLogits,
 }
 

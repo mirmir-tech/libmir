@@ -1,4 +1,8 @@
-use std::{io::Write, sync::Arc};
+use std::{
+    env,
+    io::{self, Write},
+    sync::Arc,
+};
 
 use models::{layout::ModelLayout, tokenizer::TextTokenizer};
 use runtime::{
@@ -21,7 +25,7 @@ use crate::native::{
 fn answers_arithmetic_in_scalar_and_dynamic_batch() -> Result<()> {
     let config = BenchmarkConfig::from_env()?;
     let tokenizer = TextTokenizer::from_layout(&ModelLayout::inspect(&config.model)?)?;
-    let context = std::env::var("MIRMIR_BENCH_SEMANTIC_CONTEXT")
+    let context = env::var("MIRMIR_BENCH_SEMANTIC_CONTEXT")
         .ok()
         .map(|value| value.parse::<usize>())
         .transpose()?
@@ -45,9 +49,9 @@ fn answers_arithmetic_in_scalar_and_dynamic_batch() -> Result<()> {
             }
         }
         writeln!(
-            std::io::stderr().lock(),
+            io::stderr().lock(),
             "semantic.sample: {}",
-            json!({"mlx": mirtal::version().map_err(crate::engine::Error::from)?,
+            json!({"mlx": mirtal::version()?,
                 "batch": batch, "context": context, "answers": answers, "expected": [7, 8, 9, 10, 11]}),
         )?;
         for (index, answer) in answers.iter().enumerate() {
@@ -114,6 +118,7 @@ pub(super) fn start(
                 sampling: SamplingLogits::None,
                 speculation: None,
                 blocks: Vec::new(),
+                block_generations: Vec::new(),
             },
         )]);
     }
@@ -131,6 +136,7 @@ pub(super) fn start(
                     cache_checkpoints: Vec::new(),
                     block_table: BlockTable::with_block_size(16),
                     block_moves: Vec::new(),
+                    freed_blocks: Vec::new(),
                     cached_tokens: 0,
                     generation_tokens: None,
                     sampling_logits: SamplingLogits::None,
@@ -140,7 +146,7 @@ pub(super) fn start(
         })
         .collect();
     let (batch, _) = MetalPrefillBatch::prepare(model, requests, None)?;
-    let preserve = std::env::var("MIRMIR_BENCH_PRESERVE_PREFILL_COHORT").as_deref() == Ok("1");
+    let preserve = env::var("MIRMIR_BENCH_PRESERVE_PREFILL_COHORT").as_deref() == Ok("1");
     if preserve {
         batch.preserve_cohort_for_benchmark()?;
     }
@@ -164,6 +170,7 @@ pub(super) fn start(
                             sampling: SamplingLogits::None,
                             speculation: None,
                             blocks: Vec::new(),
+                            block_generations: Vec::new(),
                         },
                     ))
                 })

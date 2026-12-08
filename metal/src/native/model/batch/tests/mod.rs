@@ -115,6 +115,7 @@ fn pair(model: &mut LoadedModel, seed: u32) -> Result<(DecodeInput, Uuid)> {
             sampling: SamplingLogits::None,
             speculation: None,
             blocks: Vec::new(),
+            block_generations: Vec::new(),
         },
         reference,
     ))

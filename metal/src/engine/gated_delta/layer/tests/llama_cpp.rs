@@ -10,6 +10,7 @@ fn tiled() -> Result<layout::TiledValues> {
             key_head_dim: 2,
             value_head_dim: 2,
             output: models::semantic::AttentionOutputSpec::Gated,
+            kind: models::semantic::LinearAttentionKindSpec::GatedDelta,
         },
         LinearAttentionLayout::LlamaCpp,
         1.0e-6,

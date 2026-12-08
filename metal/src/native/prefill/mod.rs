@@ -177,12 +177,22 @@ pub(in crate::native) fn resume(
         let model = loaded.execution.decoder()?;
         let mut state = SessionState::from_prefix(model.new_cache(&loaded.stream)?, reusable);
         if !blocks.is_empty() {
-            state.cache.bind_blocks(blocks, Some(reusable), &loaded.stream)?;
+            state.cache.bind_blocks_with_generations(
+                blocks,
+                block_table.generations(),
+                Some(reusable),
+                &loaded.stream,
+            )?;
         }
         return Ok((state, None));
     };
     if !blocks.is_empty() {
-        state.cache.bind_blocks(blocks, None, &loaded.stream)?;
+        state.cache.bind_blocks_with_generations(
+            blocks,
+            block_table.generations(),
+            None,
+            &loaded.stream,
+        )?;
         state.cache.restore_tails(&loaded.stream)?;
         // Every layer's copy is scheduled now: a prefill evaluated in layer
         // segments detaches the arenas of layers it has not reached.

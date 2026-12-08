@@ -9,8 +9,33 @@ pub(super) struct NvFp4InputScratch {
     pub(super) scales: DeviceBuffer<u8>,
 }
 
+/// The shape that sizes [`AffineSharedMoeScratch`]. Layers run one after
+/// another on the runtime stream, so every mixture-of-experts layer of one
+/// shape shares one set: Kimi Linear's 26 layers held 2.9 GB per 2,112-token
+/// prefill batch.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(in crate::backend) struct AffineSharedMoeScratchKey {
+    tokens: usize,
+    hidden_size: usize,
+    routed_intermediate_size: usize,
+    shared_intermediate_size: usize,
+    top_k: usize,
+}
+
+impl AffineSharedMoeScratchKey {
+    pub(super) const fn new(config: AffineSharedExpertMoeConfig, tokens: usize) -> Self {
+        Self {
+            tokens,
+            hidden_size: config.hidden_size,
+            routed_intermediate_size: config.routed_intermediate_size,
+            shared_intermediate_size: config.shared_intermediate_size,
+            top_k: config.top_k,
+        }
+    }
+}
+
 #[derive(Debug)]
-pub(super) struct AffineSharedMoeScratch {
+pub(in crate::backend) struct AffineSharedMoeScratch {
     pub(super) routed_intermediate: DeviceBuffer<bf16>,
     pub(super) routed_output: DeviceBuffer<bf16>,
     pub(super) shared_gate: DeviceBuffer<bf16>,
@@ -24,22 +49,19 @@ pub(super) struct AffineSharedMoeScratch {
 }
 
 impl AffineSharedMoeScratch {
-    pub(super) fn new(
-        backend: &CudaBackend,
-        config: AffineSharedExpertMoeConfig,
-        tokens: usize,
-    ) -> Result<Self> {
-        let routed = checked(checked(tokens, config.top_k)?, config.routed_intermediate_size)?;
-        let hidden = checked(tokens, config.hidden_size)?;
-        let shared = checked(tokens, config.shared_intermediate_size)?;
+    pub(super) fn new(backend: &CudaBackend, key: AffineSharedMoeScratchKey) -> Result<Self> {
+        let tokens = key.tokens;
+        let routed = checked(checked(tokens, key.top_k)?, key.routed_intermediate_size)?;
+        let hidden = checked(tokens, key.hidden_size)?;
+        let shared = checked(tokens, key.shared_intermediate_size)?;
         let allocate = |elements| backend.inner.pool.allocate(&backend.inner.stream, elements);
-        let nvfp4_input = if config.hidden_size.is_multiple_of(64) {
+        let nvfp4_input = if key.hidden_size.is_multiple_of(64) {
             Some(NvFp4InputScratch {
                 packed: backend.inner.pool.allocate(&backend.inner.stream, hidden / 2)?,
                 scales: backend
                     .inner
                     .pool
-                    .allocate(&backend.inner.stream, scale_elements(tokens, config.hidden_size)?)?,
+                    .allocate(&backend.inner.stream, scale_elements(tokens, key.hidden_size)?)?,
             })
         } else {
             None

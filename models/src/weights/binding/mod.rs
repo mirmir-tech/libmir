@@ -49,9 +49,9 @@ pub use gptq::{
 };
 pub use hybrid::{
     DenseFeedForwardBindings, GatedSoftmaxBindings, HybridDecoderLayerBindings,
-    HybridMixerBindings, LatentAttentionBindings, LatentDecoderLayerBindings, LatentQueryBindings,
-    LatentUpBindings, LinearAttentionBindings, MixedDecoderLayerBindings, MixedFeedForwardBindings,
-    SharedRoutedFeedForwardBindings,
+    HybridMixerBindings, KimiDeltaBindings, LatentAttentionBindings, LatentDecoderLayerBindings,
+    LatentQueryBindings, LatentUpBindings, LinearAttentionBindings, MixedDecoderLayerBindings,
+    MixedFeedForwardBindings, SharedRoutedFeedForwardBindings,
     moe::{
         HybridMoeAttentionBindings, HybridMoeDenseBindings, HybridMoeExpertBindings,
         HybridMoeLayerBindings, HybridMoeRouterBindings,

@@ -5,6 +5,12 @@ use super::CudaSharedRoutedModelTemplate;
 use crate::{Error, Result};
 
 impl CudaSharedRoutedModelTemplate {
+    /// Blocks one sequence's table may address: the model context or the
+    /// cache capacity the template was loaded for, whichever is smaller.
+    pub(crate) const fn max_sequence_blocks(&self) -> usize {
+        self.max_sequence_blocks
+    }
+
     pub(crate) fn pool_used_bytes(&self) -> Result<u64> {
         Ok(self.backend.pool().stats()?.used)
     }

@@ -31,6 +31,8 @@ pub struct DecodeInput {
     pub speculation: Option<runtime::speculation::DraftBounds>,
     /// Runtime-assigned physical `BlockId`s for this session.
     pub blocks: Vec<runtime::kv::BlockId>,
+    /// Allocation generations matching `blocks` (empty when unbound in tests).
+    pub block_generations: Vec<u64>,
 }
 
 impl DecodeInput {
@@ -43,6 +45,7 @@ impl DecodeInput {
             sampling,
             speculation: None,
             blocks: Vec::new(),
+            block_generations: Vec::new(),
         }
     }
 }

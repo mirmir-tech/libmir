@@ -1,9 +1,11 @@
 mod composition;
 mod execution;
+mod mixer;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
 pub use execution::CudaAffineGatedDeltaMoeExecution;
+pub(in crate::backend) use mixer::LinearMixer;
 
 use crate::{
     AffineGatedDeltaLayerConfig, AffineSharedExpertMoeConfig, CudaAffineGatedDeltaLayer,
@@ -37,7 +39,7 @@ impl AffineGatedDeltaMoeLayerConfig {
 pub struct CudaAffineGatedDeltaMoeLayer {
     backend: CudaBackend,
     config: LayerNormConfig,
-    attention: CudaAffineGatedDeltaLayer,
+    attention: LinearMixer,
     moe: FeedForward,
     input_norm: CudaTensor,
     post_attention_norm: CudaTensor,
@@ -88,7 +90,7 @@ impl CudaAffineGatedDeltaMoeLayer {
                 rms_norm_epsilon: config.rms_norm_epsilon,
                 norm_weight_shift: config.norm_weight_shift,
             },
-            attention,
+            attention: LinearMixer::GatedDelta(Box::new(attention)),
             moe: FeedForward::SharedRouted(Box::new(moe)),
             input_norm,
             post_attention_norm,

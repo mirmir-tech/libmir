@@ -43,7 +43,10 @@ pub struct LatentAttentionSpec {
     pub value_head_dim: usize,
     /// RMS normalization of the query latent and of the key/value latent.
     pub latent_normalization: super::NormalizationSpec,
-    pub rotary_pairing: RotaryPairingSpec,
+    /// Pairing of rotary rows; absent when `position` is
+    /// `PositionEncodingSpec::None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotary_pairing: Option<RotaryPairingSpec>,
     pub scale: f64,
     /// Rotation of the `rope_head_dim` part; `None` for `NoPE` variants.
     pub position: PositionEncodingSpec,
@@ -115,6 +118,32 @@ pub struct LinearAttentionSpec {
     pub key_head_dim: usize,
     pub value_head_dim: usize,
     pub output: AttentionOutputSpec,
+    /// Which delta rule the layer runs; Gated `DeltaNet` where absent.
+    #[serde(default, skip_serializing_if = "LinearAttentionKindSpec::is_gated_delta")]
+    pub kind: LinearAttentionKindSpec,
+}
+
+/// The delta rule of a linear-attention layer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinearAttentionKindSpec {
+    /// Gated `DeltaNet` (Qwen3-Next, Qwen3.5): one decay per value head from
+    /// a projection, one convolution over the fused query, key and value
+    /// projection, and an output gated by `SiLU` of its own projection.
+    #[default]
+    GatedDelta,
+    /// Kimi Delta Attention (Kimi Linear): a decay per key channel through a
+    /// projection of rank `gate_rank`, separate query, key and value
+    /// convolutions, and an output gated by the sigmoid of another projection
+    /// of that rank.
+    KimiDelta { gate_rank: usize },
+}
+
+impl LinearAttentionKindSpec {
+    #[must_use]
+    pub const fn is_gated_delta(&self) -> bool {
+        matches!(self, Self::GatedDelta)
+    }
 }
 
 /// Mamba-2 selective state-space mixer.

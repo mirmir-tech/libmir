@@ -7,6 +7,7 @@ use runtime::{
     sampling::{Sampler, SamplerConfig},
 };
 
+use super::minimum::{suppress_candidates, suppress_logits};
 use crate::{Model, Result};
 
 pub(super) fn sampler_config(
@@ -87,35 +88,40 @@ pub(super) fn sampling(
     SamplingLogits::Full
 }
 
+/// The backend's token, or one sampled from its host logits without the
+/// `suppressed` tokens ([`super::minimum`]).
 pub(super) fn choose(
     token: Option<u32>,
-    logits: Option<&LogitsTrace>,
-    candidates: Option<&CandidateLogitsTrace>,
+    (logits, candidates): (Option<&LogitsTrace>, Option<&CandidateLogitsTrace>),
     history: &[u32],
+    suppressed: &[u32],
     sampler: &mut Sampler,
 ) -> Result<u32> {
     if let Some(token) = token {
         return Ok(token);
     }
     if let Some(candidates) = candidates {
+        let kept = suppress_candidates(candidates, suppressed);
+        let candidates = kept.as_ref().unwrap_or(candidates);
         return Ok(sampler.sample_candidates_with_history(candidates, history)?);
     }
     let logits = logits.ok_or_else(|| {
         runtime::RuntimeError::Backend("backend returned neither a token nor logits".into())
     })?;
-    Ok(sampler.sample_with_history(logits, history)?)
+    let kept = suppress_logits(logits, suppressed);
+    Ok(sampler.sample_with_history(kept.as_ref().unwrap_or(logits), history)?)
 }
 
 pub(super) fn choose_timed(
     metrics: &mut GenerationMetricsRecorder,
     token: Option<u32>,
-    logits: Option<&LogitsTrace>,
-    candidates: Option<&CandidateLogitsTrace>,
+    host: (Option<&LogitsTrace>, Option<&CandidateLogitsTrace>),
     history: &[u32],
+    suppressed: &[u32],
     sampler: &mut Sampler,
 ) -> Result<u32> {
     let started = Instant::now();
-    let result = choose(token, logits, candidates, history, sampler);
+    let result = choose(token, host, history, suppressed, sampler);
     metrics.record_sampling(started.elapsed());
     result
 }
@@ -123,15 +129,16 @@ pub(super) fn choose_timed(
 pub(super) fn choose_prefill(
     prefill: &PrefillOutput,
     history: Option<&[u32]>,
+    suppressed: &[u32],
     sampler: &mut Sampler,
     metrics: &mut GenerationMetricsRecorder,
 ) -> Result<u32> {
     choose_timed(
         metrics,
         prefill.next_token,
-        prefill.logits.as_ref(),
-        prefill.candidates.as_ref(),
+        (prefill.logits.as_ref(), prefill.candidates.as_ref()),
         history.unwrap_or_default(),
+        suppressed,
         sampler,
     )
 }

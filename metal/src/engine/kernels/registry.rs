@@ -18,6 +18,7 @@ impl Kernels {
             direct_fp8: direct_fp8::DirectFp8Kernel::new()?,
             direct_fp8_embedding: direct_fp8::embedding::DirectFp8EmbeddingKernel::new()?,
             gated_delta_gates: gated_delta::new_gated_delta_gates_kernel()?,
+            kimi_delta_gates: gated_delta::new_kimi_delta_gates_kernel()?,
             expert_group: expert::group::ExpertGroupKernel::new()?,
             #[cfg(test)]
             expert_group_aligned: expert::group::aligned::AlignedGroup::new()?,

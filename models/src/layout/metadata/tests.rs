@@ -24,6 +24,24 @@ fn reads_nested_text_context_len() -> Result<()> {
     Ok(())
 }
 
+/// Kimi Linear's `config.json` declares its context only as
+/// `model_max_length`; a declared position limit still takes precedence.
+#[test]
+fn reads_model_max_length_when_no_position_limit_is_declared() -> Result<()> {
+    let kimi = json!({ "model_type": "kimi_linear", "model_max_length": 1_048_576 });
+    assert_eq!(read_context_len(&kimi)?, Some(1_048_576));
+    assert_eq!(ModelMetadata::from_value(&kimi)?.context_len, 1_048_576);
+    let both = json!({ "max_position_embeddings": 32_768, "model_max_length": 1_048_576 });
+    assert_eq!(read_context_len(&both)?, Some(32_768));
+    // Tokenizer sentinels declare no context.
+    for sentinel in [json!(1e30), json!(1_000_000_000_000_000_u64), json!("1048576")] {
+        let value = json!({ "model_max_length": sentinel });
+        assert_eq!(read_context_len(&value)?, None);
+        assert_eq!(ModelMetadata::from_value(&value)?.context_len, 4096);
+    }
+    Ok(())
+}
+
 #[test]
 fn reads_modelopt_nvfp4_contract() -> Result<()> {
     let value = json!({

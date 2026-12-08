@@ -7,7 +7,7 @@
 //! other blocks and the backend copies their K/V there before the table
 //! takes them.
 
-use super::{BlockHash, BlockId, KvCache, KvResidency};
+use super::{BlockHash, BlockId, KvCache};
 use crate::error::Result;
 
 /// A cached block moved from `from` to `to`: the backend copies the K/V of
@@ -16,6 +16,7 @@ use crate::error::Result;
 pub struct BlockMove {
     pub from: BlockId,
     pub to: BlockId,
+    pub to_generation: u64,
 }
 
 impl KvCache {
@@ -29,7 +30,7 @@ impl KvCache {
         count: usize,
     ) -> Result<Vec<BlockMove>> {
         let Some(start) = after
-            .filter(|_| self.residency == KvResidency::OnDemand)
+            .filter(|_| self.residency.on_demand())
             .and_then(|last| last.0.checked_add(1))
         else {
             return Ok(Vec::new());
@@ -69,15 +70,22 @@ impl KvCache {
         }
         let mut moves = Vec::with_capacity(cached.len());
         for ((from, hash), to) in cached.into_iter().zip(targets) {
-            let token_count = self.block(from)?.token_count;
+            let (token_count, from_generation) = {
+                let source = self.block(from)?;
+                (source.token_count, source.generation())
+            };
             let _taken = self.take(to)?;
-            let target = self.block_mut(to)?;
-            target.hash = Some(hash);
-            target.token_count = token_count;
+            let to_generation = {
+                let target = self.block_mut(to)?;
+                target.hash = Some(hash);
+                target.token_count = token_count;
+                target.generation()
+            };
             let _moved = self.prefix.relocate(BlockHash(hash), to);
             self.block_mut(from)?.reset();
             let _inserted = self.free.insert(from);
-            moves.push(BlockMove { from, to });
+            self.note_freed(from, from_generation);
+            moves.push(BlockMove { from, to, to_generation });
         }
         Ok(moves)
     }

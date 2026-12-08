@@ -18,11 +18,6 @@ pub(super) fn materialize(
     sampling: &SamplingLogits,
 ) -> Result<SamplingOutput> {
     let logits = match (output, sampling) {
-        (NativeOutput::Greedy(_), SamplingLogits::Masked { .. }) => {
-            return Err(super::error::Error::InvalidDecodeBatch(
-                "schema masking requires full device logits".into(),
-            ));
-        },
         (NativeOutput::Greedy(next_token) | NativeOutput::Verified { next: next_token, .. }, _) => {
             return Ok(SamplingOutput {
                 next_token: Some(next_token),

@@ -102,6 +102,16 @@ impl GatedDeltaState {
         update::update(self, inputs, stream)
     }
 
+    /// Kimi Delta Attention's step over its own decay and update.
+    pub(crate) fn update_decayed(
+        &mut self,
+        inputs: [&Array; 3],
+        gates: [&Array; 2],
+        stream: &Stream,
+    ) -> Result<Array> {
+        update::update_decayed(self, inputs, gates, stream)
+    }
+
     pub(crate) fn update_normalized(
         &mut self,
         inputs: GatedDeltaInputs<'_>,

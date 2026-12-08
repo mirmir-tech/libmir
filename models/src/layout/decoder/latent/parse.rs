@@ -24,10 +24,12 @@ pub(in crate::layout::decoder) fn latent_decoder(
         nope_head_dim: positive(require_usize(decoder, &["qk_nope_head_dim"])?)?.get(),
         rope_head_dim: even(require_usize(decoder, &["qk_rope_head_dim"])?)?,
         value_head_dim: positive(require_usize(decoder, &["v_head_dim"])?)?.get(),
-        rotary_pairing: if optional_bool(decoder, "rope_interleave")?.unwrap_or(true) {
-            RotaryPairing::Interleaved
+        rotary_pairing: if optional_bool(decoder, "mla_use_nope")?.unwrap_or(false) {
+            None
+        } else if optional_bool(decoder, "rope_interleave")?.unwrap_or(true) {
+            Some(RotaryPairing::Interleaved)
         } else {
-            RotaryPairing::Halves
+            Some(RotaryPairing::Halves)
         },
         scale: 1.0,
         query_temperature: query_temperature(decoder)?,

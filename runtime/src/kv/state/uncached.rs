@@ -31,8 +31,9 @@ impl KvSessionState {
         let block_count = capacity_tokens.div_ceil(cache.block_size());
         let allocated = cache.allocate_blocks(block_count)?;
         let mut table = BlockTable::with_block_size(cache.block_size());
-        for block in allocated.blocks().iter().copied() {
-            table.push(block);
+        for (&block, &generation) in allocated.blocks().iter().zip(allocated.generations()) {
+            cache.mark_reused_by(&self.model, block);
+            table.push_with_generation(block, generation);
         }
         table.set_token_len(prompt_tokens.len());
         self.table = table;

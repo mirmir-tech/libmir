@@ -71,7 +71,9 @@ pub use selected::{
     AffineQuantizedPairTensors, DenseExpertWeights, GatedActivation, SelectedAffineGatedBf16Linear,
     SelectedAffinePairBf16Linear, SelectedAffineReduceBf16Linear,
 };
-pub(in crate::backend) use selected::{DenseExpertLayout, SelectedDenseMoeBf16};
+pub(in crate::backend) use selected::{
+    DenseExpertLayout, SelectedDenseMoeBf16, SelectedDenseScratch, SelectedDenseScratchKey,
+};
 pub use vector::Bf16VectorLinear;
 pub use vendor::Bf16VendorLinear;
 pub use weight::AffineQuantizedWeight;

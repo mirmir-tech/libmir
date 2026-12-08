@@ -12,19 +12,26 @@ use crate::{
 };
 
 mod batch;
+mod channel;
 mod checkpoint;
 mod convolution;
+mod kimi;
 mod layer;
 mod residency;
 pub(super) mod workspace;
 pub use batch::CudaGatedDeltaBatchState;
 pub(in crate::backend) use batch::GatedDeltaBatchKey;
 pub use checkpoint::CudaGatedDeltaCheckpoint;
+pub use kimi::{
+    CudaKimiDeltaExecution, CudaKimiDeltaLayer, KimiDeltaLayerConfig, KimiDeltaLayerWeights,
+};
+pub(in crate::backend) use kimi::{KimiDeltaScratch, KimiDeltaScratchKey};
 pub use layer::{
     AffineGatedDeltaLayerConfig, AffineGatedDeltaLayerWeights, CudaAffineGatedDeltaExecution,
     CudaAffineGatedDeltaLayer,
 };
 pub(in crate::backend) use layer::{GatedDeltaScratch, GatedDeltaScratchKey};
+use layer::{RowSegment, row_segments};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct GatedDeltaStateConfig {

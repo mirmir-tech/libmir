@@ -5,7 +5,12 @@ mod display;
 
 use std::fmt;
 
-use crate::{capability::Requirement, cuda::CudaDecoderRuntime, metal::MetalDecoderRuntime};
+use crate::{
+    capability::Requirement,
+    cuda::CudaDecoderRuntime,
+    lowering::linear::{KIMI_DELTA_HEAD_DIM_ALIGNMENT, KIMI_DELTA_MAX_HEAD_DIM},
+    metal::MetalDecoderRuntime,
+};
 
 pub type Result<T> = std::result::Result<T, ArchitectureError>;
 
@@ -36,11 +41,23 @@ pub enum Unlowerable {
         key_value_rank: usize,
         rope_head_dim: usize,
     },
-    /// Latent keys not rotated, or rotated other than plainly, linearly, by
-    /// `YaRN` or `LongRoPE`.
+    /// Latent keys rotated other than plainly, linearly, by `YaRN` or
+    /// `LongRoPE`.
     LatentRotary,
-    /// Latent attention with no rotary key part to rotate.
-    LatentUnrotated,
+    /// Kimi Delta Attention heads the delta kernels do not take: equal key
+    /// and value heads of one width, a multiple of 32 up to 256.
+    KimiDeltaGeometry {
+        key_heads: usize,
+        value_heads: usize,
+        key_head_dim: usize,
+        value_head_dim: usize,
+    },
+    /// Gated `DeltaNet` between latent attention layers, which no runtime
+    /// loads.
+    GatedDeltaBesideLatent,
+    /// Kimi Delta Attention outside a latent attention decoder, the only one
+    /// that loads it.
+    KimiDeltaWithoutLatent,
     /// A latent query temperature counting positions from other than zero.
     LatentQueryTemperatureOffset { offset: usize },
     /// Latent routed experts without a projected latent space.
@@ -134,9 +151,22 @@ impl fmt::Display for Unlowerable {
             ),
             Self::LatentRotary => formatter
                 .write_str("latent keys must rotate plainly, linearly, by YaRN or by LongRoPE"),
-            Self::LatentUnrotated => {
-                formatter.write_str("latent attention needs a rotary key part")
+            Self::KimiDeltaGeometry {
+                key_heads,
+                value_heads,
+                key_head_dim,
+                value_head_dim,
+            } => {
+                write!(
+                    formatter,
+                    "no Kimi Delta Attention kernel for {key_heads} key heads of {key_head_dim} and {value_heads} value heads of {value_head_dim}; it needs equal heads of one width, a multiple of {KIMI_DELTA_HEAD_DIM_ALIGNMENT} up to {KIMI_DELTA_MAX_HEAD_DIM}"
+                )
             },
+            Self::GatedDeltaBesideLatent => {
+                formatter.write_str("Gated DeltaNet does not run between latent attention layers")
+            },
+            Self::KimiDeltaWithoutLatent => formatter
+                .write_str("Kimi Delta Attention runs only between latent attention layers"),
             Self::LatentQueryTemperatureOffset { offset } => {
                 write!(formatter, "latent queries temper positions from zero, not from {offset}")
             },

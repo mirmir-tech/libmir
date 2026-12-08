@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use models::{
     execution::TaskExecutionPlan,
-    layout::DecoderConfig,
+    layout::{AttentionLayerType, DecoderConfig},
     semantic::SemanticModelSpec,
     weights::{
         LayerTensorRole, TensorBinding, TensorCatalog, TensorInfo, TensorStorage, WeightBindingPlan,
@@ -12,6 +12,7 @@ use models::{
 use super::{SharedRoutedModelLoadConfig, model::payload_bytes};
 use crate::{
     CudaAdmitted, CudaArchitecture, CudaBackend, CudaSharedRoutedModelTemplate, Error, Result,
+    backend::DenseExpertWeights,
 };
 
 impl CudaBackend {
@@ -104,13 +105,16 @@ fn shared_routed_source<'a>(
     let individual = bindings
         .tensors
         .iter()
-        // Quantized per-expert tensors stream from the checkpoint into their
-        // banks; BF16 ones are stacked from the uploaded set.
+        // Per-expert tensors stream from the checkpoint into their banks,
+        // quantized ones and BF16 ones alike; other dense ones convert to
+        // BF16 on upload and stack from the uploaded set. Uploading the
+        // BF16 ones too would keep every expert twice while the banks fill.
         .filter(|binding| {
             matches!(
                 binding.role.layer_tensor(),
                 Some(LayerTensorRole::ExpertProjection { expert: Some(_), .. })
-            ) && !matches!(binding.storage, TensorStorage::Dense { .. })
+            ) && (!matches!(binding.storage, TensorStorage::Dense { .. })
+                || DenseExpertWeights::can_stream_individual(binding, catalog))
         })
         .flat_map(|binding| binding.physical_sources())
         .collect::<HashSet<_>>();
@@ -119,7 +123,10 @@ fn shared_routed_source<'a>(
     for layer in 0..decoder.num_hidden_layers {
         if decoder.state_space.is_some() {
             names.extend(bindings.state_space_hybrid_layer(layer)?.physical_sources());
-        } else if decoder.latent.is_some() {
+        } else if decoder.latent.is_some()
+            && decoder.layer_type(layer) == AttentionLayerType::Latent
+        {
+            // Kimi Linear's delta layers between latent ones bind as mixed.
             names.extend(bindings.latent_decoder_layer(layer)?.physical_sources());
         } else {
             names.extend(bindings.mixed_decoder_layer(layer)?.physical_sources());

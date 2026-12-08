@@ -39,9 +39,16 @@ pub(super) fn load(
                 down: AffineQuantizedWeight::load_binding(tensors, down)?,
             }))
         },
-        routed if routed_is_dense(routed) => RoutedSharedMoeWeights::Dense(Box::new(
-            DenseExpertWeights::load(backend, tensors, routed, experts, hidden, intermediate)?,
-        )),
+        routed if routed_is_dense(routed) => {
+            RoutedSharedMoeWeights::Dense(Box::new(DenseExpertWeights::load_streamed(
+                backend,
+                (tensors, catalog),
+                routed,
+                experts,
+                hidden,
+                intermediate,
+            )?))
+        },
         routed if routed_is_mxfp4(routed) => RoutedSharedMoeWeights::MxFp4(Box::new(
             MxFp4ExpertWeights::load(tensors, routed, experts, hidden, intermediate)?,
         )),

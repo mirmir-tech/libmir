@@ -10,6 +10,12 @@ pub(super) type Result<T> = std::result::Result<T, Error>;
 #[error("{0}")]
 pub(super) struct WorkerFailure(String);
 
+impl From<mirtal::Error> for Error {
+    fn from(error: mirtal::Error) -> Self {
+        Self::Engine(error.into())
+    }
+}
+
 impl From<Error> for WorkerFailure {
     fn from(value: Error) -> Self {
         Self(value.to_string())

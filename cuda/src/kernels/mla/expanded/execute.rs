@@ -1,9 +1,11 @@
 //! One expanded launch: gather the sequences' cache rows, expand them per
 //! head, build the queries and run the fused attention.
 
+use std::{ops::Range, slice::from_ref};
+
 use mircuda::{DeviceBuffer, LaunchConfig, Stream, bf16};
 
-use super::{CONTEXT_ROWS, LatentExpansion, LatentExpansionBuffers};
+use super::{CONTEXT_ROWS, LatentExpansion, LatentExpansionBuffers, context::ExpandedExtent};
 use crate::{
     Error, Result,
     kernels::{
@@ -14,6 +16,11 @@ use crate::{
         },
     },
 };
+
+const STARTS_THREADS: u32 = 32;
+const QUERY_STARTS_RANGE: Range<usize> = 0..2;
+const CONTEXTS_RANGE: Range<usize> = 2..3;
+const CONTEXT_STARTS_RANGE: Range<usize> = 3..5;
 
 /// One sequence of an expanded launch: its `tokens` queries follow `start`
 /// cached tokens.
@@ -58,13 +65,40 @@ impl LatentExpandedRows<'_> {
     #[must_use]
     pub const fn rows(&self) -> &[LatentExpandedRow] {
         match self {
-            Self::One(row) => std::slice::from_ref(row),
+            Self::One(row) => from_ref(row),
             Self::Packed { rows, .. } => rows,
         }
     }
 }
 
 impl LatentAttention {
+    /// Populates `buffers.starts` for one sequence of `tokens` queries over
+    /// `keys` context rows and returns `[query_starts, contexts,
+    /// context_starts]`.
+    pub(super) fn launch_single_starts(
+        &self,
+        stream: &Stream,
+        buffers: &mut LatentExpansionBuffers,
+        tokens: usize,
+        keys: usize,
+    ) -> Result<[DeviceBuffer<u32>; 3]> {
+        let config = LaunchConfig {
+            grid: (1, 1, 1),
+            block: (STARTS_THREADS, 1, 1),
+            shared_memory_bytes: 0,
+        };
+        self.expanded.starts.launch(
+            stream,
+            config,
+            (&mut buffers.starts, narrow(tokens)?, narrow(keys)?),
+        )?;
+        Ok([
+            buffers.starts.slice(QUERY_STARTS_RANGE)?,
+            buffers.starts.slice(CONTEXTS_RANGE)?,
+            buffers.starts.slice(CONTEXT_STARTS_RANGE)?,
+        ])
+    }
+
     /// [`Self::execute`] for sequences whose contexts `expansion` holds
     /// ([`LatentExpansion::admits`]): stores the tokens' latents, then
     /// attends with expanded keys and values.
@@ -83,33 +117,16 @@ impl LatentAttention {
         let spec = self.spec;
         let rows = sequences.rows();
         let tokens = rows.iter().map(|row| row.tokens).sum::<usize>();
-        if rows.iter().any(|row| row.tokens == 0)
-            || tokens > spec.max_queries
-            || !expansion.admits(buffers, rows)
-        {
+        if rows.iter().any(|row| row.tokens == 0) || !expansion.admits(buffers, rows) {
             return Err(Error::InvalidPagedKv("invalid expanded latent attention launch"));
         }
-        let width = spec.nope_dim + spec.rope_dim;
-        require("latent query", product(tokens * spec.heads, width)?, inputs.query.len())?;
+        self.check_expanded(tokens, &inputs, output)?;
         let value_width = product(tokens, spec.heads * spec.value_dim)?;
-        require("expanded latent output", value_width, output.len())?;
         let LatentCacheView { pages, block_tables, table_stride } = cache;
         self.prepare_rows(stream, tokens, layer, pages, &inputs, workspace)?;
-        if let LatentExpandedRows::One(row) = sequences {
-            let config = LaunchConfig {
-                grid: (1, 1, 1),
-                block: (32, 1, 1),
-                shared_memory_bytes: 0,
-            };
-            let (tokens, context) = (narrow(row.tokens)?, narrow(row.context())?);
-            self.expanded
-                .starts
-                .launch(stream, config, (&mut buffers.starts, tokens, context))?;
-        }
         let own = match sequences {
-            LatentExpandedRows::One(_) => {
-                let one = |range| buffers.starts.slice(range);
-                Some([one(0..2)?, one(2..3)?, one(3..5)?])
+            LatentExpandedRows::One(row) => {
+                Some(self.launch_single_starts(stream, buffers, row.tokens, row.context())?)
             },
             LatentExpandedRows::Packed { .. } => None,
         };
@@ -125,7 +142,9 @@ impl LatentAttention {
         let longest = rows.iter().map(|row| row.context()).max().unwrap_or(0);
         let stride = longest.div_ceil(CONTEXT_ROWS);
         let paging = (&*pages, block_tables, table_stride);
-        self.expand_context(stream, expansion, layer, paging, (rows, metadata.contexts), buffers)?;
+        let extent = ExpandedExtent::of(rows.iter().map(|row| row.context()));
+        let contexts = (extent, rows.len(), metadata.contexts);
+        self.expand_context(stream, expansion, layer, paging, contexts, buffers)?;
         let head_dim = expansion.head_dim;
         self.expanded_queries(stream, head_dim, layer, &inputs, tokens, (workspace, buffers))?;
         let (keys, values) =
@@ -168,6 +187,28 @@ impl LatentAttention {
             )?;
         }
         Ok(())
+    }
+}
+
+impl LatentAttention {
+    /// Whether `tokens` queries and their output fit an expanded launch.
+    pub(super) fn check_expanded(
+        &self,
+        tokens: usize,
+        inputs: &LatentAttentionInputs<'_>,
+        output: &DeviceBuffer<bf16>,
+    ) -> Result<()> {
+        let spec = self.spec;
+        if tokens == 0 || tokens > spec.max_queries {
+            return Err(Error::InvalidPagedKv("invalid expanded latent attention launch"));
+        }
+        let width = spec.nope_dim + spec.rope_dim;
+        require("latent query", product(tokens * spec.heads, width)?, inputs.query.len())?;
+        require(
+            "expanded latent output",
+            product(tokens, spec.heads * spec.value_dim)?,
+            output.len(),
+        )
     }
 }
 

@@ -31,9 +31,10 @@ impl SpeculativeState {
     pub(in crate::native) fn bind_blocks(
         &mut self,
         blocks: &[runtime::kv::BlockId],
+        generations: &[u64],
         stream: &Stream,
     ) -> Result<()> {
-        Ok(self.cache.bind_blocks(blocks, None, stream)?)
+        Ok(self.cache.bind_blocks_with_generations(blocks, generations, None, stream)?)
     }
 
     pub(super) fn snapshot(&self) -> Result<Self> {

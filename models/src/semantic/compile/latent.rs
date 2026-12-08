@@ -1,12 +1,15 @@
 //! Semantic compilation of latent-attention decoders.
 
+use std::num::NonZeroUsize;
+
 use super::{CURRENT_SCHEMA_VERSION, invalid, rotary};
 use crate::{
     error::Result,
     layout::{AttentionLayerType, DecoderConfig, LatentDecoderConfig, RotaryPairing},
     semantic::{
         BlockLayoutSpec, DecoderLayerSpec, DecoderSpec, LatentAttentionSpec, MixerSpec,
-        NormalizationSpec, PositionEncodingSpec, RotaryPairingSpec, SemanticModelSpec,
+        NormPlacement, NormalizationKind, NormalizationSpec, PositionEncodingSpec,
+        RotaryPairingSpec, RotarySpec, SemanticModelSpec,
     },
 };
 
@@ -21,7 +24,7 @@ pub(super) fn compile(
                 index,
                 input_norm: norm,
                 post_attention_norm: norm,
-                norm_placement: crate::semantic::NormPlacement::Pre,
+                norm_placement: NormPlacement::Pre,
                 mixer: mixer(decoder, latent, index, norm)?,
                 feed_forward: super::experts::feed_forward(decoder, index)?,
             })
@@ -51,7 +54,7 @@ impl LatentAttentionSpec {
     pub fn for_layer(decoder: &DecoderConfig, index: usize) -> Result<Self> {
         let latent = decoder.latent.as_ref().ok_or_else(|| invalid("not a latent decoder"))?;
         let norm = NormalizationSpec {
-            kind: crate::semantic::NormalizationKind::Rms,
+            kind: NormalizationKind::Rms,
             epsilon: decoder.rms_norm_eps,
             weight_offset: 0.0,
         };
@@ -68,33 +71,38 @@ fn mixer(
     index: usize,
     norm: NormalizationSpec,
 ) -> Result<MixerSpec> {
-    if decoder.layer_type(index) != AttentionLayerType::Latent {
-        return Err(invalid("latent decoders mixing other attention layers are not supported"));
+    match decoder.layer_type(index) {
+        AttentionLayerType::Latent => {},
+        // Kimi Linear interleaves latent attention with Kimi Delta Attention.
+        AttentionLayerType::Linear => return super::linear_mixer(decoder),
+        _ => {
+            return Err(invalid(
+                "latent decoders mixing softmax or state-space layers are not supported",
+            ));
+        },
     }
     let attention = &latent.attention;
-    let position = match rotary(decoder, index) {
+    let (position, rotary_pairing) = match (rotary(decoder, index), attention.rotary_pairing) {
         // The rotary part always rotates completely; `partial_rotary_factor`
         // describes ordinary heads, not the latent's rope dimensions.
-        PositionEncodingSpec::Rotary(rotary) => {
-            PositionEncodingSpec::Rotary(crate::semantic::RotarySpec {
-                partial_factor: 1.0,
-                ..rotary
-            })
-        },
-        PositionEncodingSpec::None => PositionEncodingSpec::None,
+        (PositionEncodingSpec::Rotary(rotary), Some(pairing)) => (
+            PositionEncodingSpec::Rotary(RotarySpec { partial_factor: 1.0, ..rotary }),
+            Some(match pairing {
+                RotaryPairing::Interleaved => RotaryPairingSpec::Interleaved,
+                RotaryPairing::Halves => RotaryPairingSpec::Halves,
+            }),
+        ),
+        _ => (PositionEncodingSpec::None, None),
     };
     Ok(MixerSpec::LatentAttention(LatentAttentionSpec {
         query_heads: decoder.num_attention_heads,
-        query_rank: attention.query_rank.map(std::num::NonZeroUsize::get),
+        query_rank: attention.query_rank.map(NonZeroUsize::get),
         key_value_rank: attention.key_value_rank,
         nope_head_dim: attention.nope_head_dim,
         rope_head_dim: attention.rope_head_dim,
         value_head_dim: attention.value_head_dim,
         latent_normalization: norm,
-        rotary_pairing: match attention.rotary_pairing {
-            RotaryPairing::Interleaved => RotaryPairingSpec::Interleaved,
-            RotaryPairing::Halves => RotaryPairingSpec::Halves,
-        },
+        rotary_pairing,
         scale: attention.scale,
         position,
         query_temperature: attention.query_temperature,

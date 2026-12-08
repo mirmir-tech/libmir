@@ -20,7 +20,8 @@ impl SelectedDenseMoe {
         require("dense dispatch offsets", spec.expert_count, dispatch.offsets.len())?;
         require("dense dispatch cursors", spec.expert_count, dispatch.cursors.len())?;
         require("dense dispatch assignments", assignments, dispatch.assignments.len())?;
-        require("dense dispatch experts", assignments, dispatch.experts.len())
+        require("dense dispatch experts", assignments, dispatch.experts.len())?;
+        require("dense dispatch rows", assignments, dispatch.rows.len())
     }
 
     pub(super) fn validate_gated(&self, launch: &SelectedDenseGateLaunch<'_>) -> Result<()> {

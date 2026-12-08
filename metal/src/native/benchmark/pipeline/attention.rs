@@ -51,6 +51,7 @@ fn compares_paged_attention_candidate_with_row_reader() -> Result<()> {
             sampling: SamplingLogits::None,
             speculation: None,
             blocks: Vec::new(),
+            block_generations: Vec::new(),
         });
         cohorts[1].push(DecodeInput {
             session: reference,
@@ -58,6 +59,7 @@ fn compares_paged_attention_candidate_with_row_reader() -> Result<()> {
             sampling: SamplingLogits::None,
             speculation: None,
             blocks: Vec::new(),
+            block_generations: Vec::new(),
         });
         writeln!(std::io::stderr().lock(), "attention.prefill: row={row}, context={context}")?;
     }

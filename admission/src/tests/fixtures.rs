@@ -108,6 +108,7 @@ pub(super) fn shared_routed(mut semantic: SemanticModelSpec) -> SemanticModelSpe
         key_head_dim: 4,
         value_head_dim: 4,
         output: AttentionOutputSpec::Direct,
+        kind: models::semantic::LinearAttentionKindSpec::GatedDelta,
     });
     semantic
 }

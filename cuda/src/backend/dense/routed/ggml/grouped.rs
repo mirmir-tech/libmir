@@ -42,6 +42,7 @@ struct Dispatch {
     cursors: DeviceBuffer<u32>,
     assignments: DeviceBuffer<u32>,
     experts: DeviceBuffer<u32>,
+    rows: DeviceBuffer<u32>,
 }
 
 impl Grouped {
@@ -120,6 +121,7 @@ impl Grouped {
                 cursors: allocate(experts.count)?,
                 assignments: allocate(routes)?,
                 experts: allocate(routes)?,
+                rows: allocate(routes)?,
             },
             operation,
             views: [projected?, fused?, activated?],
@@ -152,6 +154,7 @@ impl Grouped {
             cursors: &mut self.dispatch.cursors,
             assignments: &mut self.dispatch.assignments,
             experts: &mut self.dispatch.experts,
+            rows: &mut self.dispatch.rows,
         };
         self.operation.prepare_expert_major(stream, routing.selected, &mut dispatch)?;
         let groups = GgmlMmqGroups {

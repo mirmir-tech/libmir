@@ -12,13 +12,13 @@ pub(super) use rotary::rotary;
 
 use super::{
     AttentionOutputSpec, AttentionSpec, AttentionWindow, DecoderLayerSpec, DecoderSpec,
-    FeedForwardSpec, KeyValueRelation, LinearAttentionSpec, MixerSpec, NormalizationKind,
-    NormalizationSpec, PositionEncodingSpec, QkNormalization, RoutedExpertsSpec, SemanticModelSpec,
-    SharedExpertSpec, model::CURRENT_SCHEMA_VERSION,
+    FeedForwardSpec, KeyValueRelation, LinearAttentionKindSpec, LinearAttentionSpec, MixerSpec,
+    NormalizationKind, NormalizationSpec, PositionEncodingSpec, QkNormalization, RoutedExpertsSpec,
+    SemanticModelSpec, SharedExpertSpec, model::CURRENT_SCHEMA_VERSION,
 };
 use crate::{
     error::{ModelsError, Result},
-    layout::{AttentionLayerType, AttentionOutput, DecoderConfig},
+    layout::{AttentionLayerType, AttentionOutput, DecoderConfig, LinearAttentionKind},
     weights::TensorCatalog,
 };
 
@@ -113,20 +113,31 @@ fn layer(
     })
 }
 
+/// The linear attention of a linear layer.
+pub(super) fn linear_mixer(decoder: &DecoderConfig) -> Result<MixerSpec> {
+    let config = decoder
+        .linear_attention
+        .as_ref()
+        .ok_or_else(|| invalid("linear layer is missing linear attention configuration"))?;
+    Ok(MixerSpec::LinearAttention(LinearAttentionSpec {
+        convolution_kernel_size: config.convolution_kernel_size,
+        key_heads: config.key_heads,
+        value_heads: config.value_heads,
+        key_head_dim: config.key_head_dim,
+        value_head_dim: config.value_head_dim,
+        output: attention_output(decoder.attention_output),
+        kind: match config.kind {
+            LinearAttentionKind::GatedDelta => LinearAttentionKindSpec::GatedDelta,
+            LinearAttentionKind::KimiDelta => {
+                LinearAttentionKindSpec::KimiDelta { gate_rank: config.key_head_dim }
+            },
+        },
+    }))
+}
+
 fn mixer(decoder: &DecoderConfig, tensors: &TensorCatalog, index: usize) -> Result<MixerSpec> {
     if decoder.layer_type(index) == AttentionLayerType::Linear {
-        let config = decoder
-            .linear_attention
-            .as_ref()
-            .ok_or_else(|| invalid("linear layer is missing linear attention configuration"))?;
-        return Ok(MixerSpec::LinearAttention(LinearAttentionSpec {
-            convolution_kernel_size: config.convolution_kernel_size,
-            key_heads: config.key_heads,
-            value_heads: config.value_heads,
-            key_head_dim: config.key_head_dim,
-            value_head_dim: config.value_head_dim,
-            output: attention_output(decoder.attention_output),
-        }));
+        return linear_mixer(decoder);
     }
     let head_dim = decoder.layer_head_dim(index);
     let head_dim_f64 = f64::from(u32::try_from(head_dim)?);

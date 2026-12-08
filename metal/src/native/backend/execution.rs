@@ -70,7 +70,7 @@ impl MetalBackend {
         let model_id = lookup.clone();
         let table = block_table.clone();
         let profile = self.profile_decode.load(std::sync::atomic::Ordering::Relaxed);
-        let execution_sampling = execution_sampling(
+        let execution_sampling = decode_sampling(
             sampling_logits.clone(),
             self.config.fusion.device_token_pipeline.enabled(),
         );
@@ -99,7 +99,7 @@ fn execute_prefill(
 ) -> Result<PrefillOutput> {
     let executing = Instant::now();
     let mut timing = PrefillTiming::new(started);
-    loaded.move_blocks(&request.block_moves)?;
+    loaded.move_blocks(&request.block_moves, &request.freed_blocks)?;
     let native = loaded.prefill_with_budget(
         request.session_id,
         &request.prompt_tokens,
@@ -136,10 +136,11 @@ pub(super) fn execute_decode(
     started: Instant,
 ) -> Result<DecodeOutput> {
     let executing = Instant::now();
-    let native = loaded.decode_with_blocks(
+    let native = loaded.decode_with_block_generations(
         session_id,
         token_id,
         block_table.blocks(),
+        block_table.generations(),
         execution_sampling.clone(),
     )?;
     let output = output::materialize(loaded, native, sampling_logits);
@@ -178,6 +179,18 @@ fn device_pipeline(sampling: &SamplingLogits, enabled: bool) -> bool {
         sampling,
         SamplingLogits::None | SamplingLogits::SampleTopK { .. } | SamplingLogits::Sample { .. }
     ) && enabled
+}
+
+/// Decode samples masked rows on the device too, applying the mask's bias to
+/// its logits: `min_tokens` masks every step of a request until its minimum.
+pub(super) fn decode_sampling(
+    sampling: SamplingLogits,
+    device_pipeline_enabled: bool,
+) -> SamplingLogits {
+    if device_pipeline_enabled && matches!(sampling, SamplingLogits::Masked { .. }) {
+        return sampling;
+    }
+    execution_sampling(sampling, device_pipeline_enabled)
 }
 
 pub(super) fn execution_sampling(
