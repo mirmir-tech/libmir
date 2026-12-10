@@ -41,8 +41,9 @@ pub(in crate::engine) enum BoundLinear {
     Ggml(GgmlLinear),
 }
 impl BoundLinear {
-    /// An expert bank stacked from per-expert projections: dense, NVFP4 or
-    /// compressed-tensors packed integers.
+    /// An expert bank stacked from per-expert projections: dense, NVFP4,
+    /// compressed-tensors packed integers, or FP8 quantized again to 8-bit
+    /// affine.
     pub(in crate::engine) fn load_individual_bank(
         tensors: &ModelTensors,
         bindings: &[&TensorBinding],
@@ -58,6 +59,9 @@ impl BoundLinear {
             },
             Some(IndividualBank::NvFp4) => {
                 nvfp4::individual_bank(tensors, bindings, stream).map(Self::NvFp4)
+            },
+            Some(IndividualBank::Float8) => {
+                float8::individual_bank(tensors, bindings, stream).map(Self::Affine)
             },
             None => Err(Error::InvalidQuantization(format!(
                 "per-expert projections from {} stack into no Metal expert bank",

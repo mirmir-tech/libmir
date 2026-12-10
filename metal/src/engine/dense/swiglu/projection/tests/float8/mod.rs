@@ -7,6 +7,7 @@ use models::weights::{
 
 use super::*;
 
+mod bank;
 mod block_grid;
 mod embedding;
 
