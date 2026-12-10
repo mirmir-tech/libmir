@@ -93,15 +93,10 @@ fn retains_declared_dimensions_for_a_padded_block_grid() -> Result<()> {
 }
 
 #[test]
-fn discovers_e4m3_multiplier_and_e5m2_inverse_scale() -> Result<()> {
+fn discovers_e4m3_multiplier_and_e5m2_inverse_scale_as_multipliers() -> Result<()> {
     for (dtype, suffix, expected_format, expected_mode) in [
         ("F8_E4M3", "weight_scale", Float8Format::E4M3, Float8ScaleMode::Multiplier),
-        (
-            "F8_E5M2",
-            "weight_scale_inv",
-            Float8Format::E5M2,
-            Float8ScaleMode::InverseMultiplier,
-        ),
+        ("F8_E5M2", "weight_scale_inv", Float8Format::E5M2, Float8ScaleMode::Multiplier),
     ] {
         let catalog = catalog(dtype, suffix, Vec::new());
         let storage =

@@ -8,7 +8,8 @@ use crate::{
     backend::{
         dense::GgmlExpertWeights,
         linear::{
-            CheckpointProjectionWeight, DenseExpertWeights, MxFp4ExpertWeights, MxFp8ExpertWeights,
+            CheckpointProjectionWeight, DenseExpertWeights, Float8ExpertWeights,
+            MxFp4ExpertWeights, MxFp8ExpertWeights,
         },
     },
 };
@@ -25,6 +26,7 @@ pub(super) enum RoutedSharedMoeWeights {
     Dense(Box<DenseExpertWeights>),
     MxFp4(Box<MxFp4ExpertWeights>),
     MxFp8(Box<MxFp8ExpertWeights>),
+    Float8(Box<Float8ExpertWeights>),
     NvFp4(Box<crate::backend::block::experts::ExpertWeights>),
     Ggml(Box<GgmlExpertWeights>),
 }
@@ -151,6 +153,7 @@ impl AffineSharedExpertMoeWeights {
             },
             RoutedSharedMoeWeights::MxFp4(_)
             | RoutedSharedMoeWeights::MxFp8(_)
+            | RoutedSharedMoeWeights::Float8(_)
             | RoutedSharedMoeWeights::NvFp4(_)
             | RoutedSharedMoeWeights::Ggml(_) => {},
         }
@@ -190,6 +193,7 @@ impl AffineSharedExpertMoeWeights {
             RoutedSharedMoeWeights::Dense(_)
             | RoutedSharedMoeWeights::MxFp4(_)
             | RoutedSharedMoeWeights::MxFp8(_)
+            | RoutedSharedMoeWeights::Float8(_)
             | RoutedSharedMoeWeights::NvFp4(_)
             | RoutedSharedMoeWeights::Ggml(_) => None,
         };

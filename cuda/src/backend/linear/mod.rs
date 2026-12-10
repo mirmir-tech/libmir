@@ -5,6 +5,7 @@ mod bitsandbytes;
 mod block_fp8;
 mod checkpoint_projection;
 mod direct_fp8;
+mod float8_experts;
 mod ggml;
 mod gptq;
 mod mixed;
@@ -30,6 +31,7 @@ pub use block_fp8::{BlockFp8LinearWeight, Fp8ResidualLinearWeight};
 pub use checkpoint_projection::CheckpointProjectionWeight;
 pub(in crate::backend) use checkpoint_projection::{CheckpointProjection, ProjectionLayout};
 pub use direct_fp8::{DirectFp8Bf16Linear, DirectFp8CheckpointWeight, DirectFp8EmbeddingLookup};
+pub use float8_experts::{Float8ExpertWeights, Float8GatheredMoeBf16};
 #[cfg(all(test, target_os = "linux"))]
 pub(in crate::backend) use ggml::tests as ggml_tests;
 pub use ggml::{GgmlBf16Linear, GgmlCheckpointWeight, GgmlEmbeddingLookup};

@@ -103,7 +103,9 @@ pub(super) fn storage(
     let (scale_mode, scale) = if catalog.contains(&multiplier) {
         (Float8ScaleMode::Multiplier, Some(multiplier))
     } else if catalog.contains(&inverse) {
-        (Float8ScaleMode::InverseMultiplier, Some(inverse))
+        // DeepSeek-style `weight_scale_inv` is the inverse of the
+        // quantization scale, so it multiplies like `weight_scale`.
+        (Float8ScaleMode::Multiplier, Some(inverse))
     } else {
         (Float8ScaleMode::None, None)
     };

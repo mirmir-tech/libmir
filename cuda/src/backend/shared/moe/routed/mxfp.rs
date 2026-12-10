@@ -47,6 +47,25 @@ pub(super) fn mxfp8(
     })
 }
 
+pub(super) fn float8(
+    backend: &CudaBackend,
+    config: AffineSharedExpertMoeConfig,
+    weights: &AffineSharedExpertMoeWeights,
+    experts: &crate::backend::linear::Float8ExpertWeights,
+    tokens: usize,
+) -> Result<SharedRoutedExecution> {
+    Ok(SharedRoutedExecution::Float8 {
+        router: router(backend, config, weights, tokens)?,
+        experts: Box::new(crate::backend::linear::Float8GatheredMoeBf16::new(
+            backend,
+            tokens,
+            config.top_k,
+            config.activation,
+            experts,
+        )?),
+    })
+}
+
 /// The layer's router, bound to its projection and correction bias.
 pub(super) fn router(
     backend: &CudaBackend,

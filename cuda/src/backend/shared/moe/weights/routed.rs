@@ -10,12 +10,12 @@ use crate::{
     AffineQuantizedWeight, CudaBackend, CudaTensorSet, Error, Result,
     backend::{
         dense::GgmlExpertWeights,
-        linear::{DenseExpertWeights, MxFp4ExpertWeights, MxFp8ExpertWeights},
+        linear::{DenseExpertWeights, Float8ExpertWeights, MxFp4ExpertWeights, MxFp8ExpertWeights},
     },
 };
 
 /// GGML banks first (they bind like stacked dense ones), then affine,
-/// dense, MXFP4, MXFP8 and per-expert NVFP4 storage.
+/// dense, MXFP4, MXFP8, per-expert FP8 and per-expert NVFP4 storage.
 pub(super) fn load(
     backend: &CudaBackend,
     tensors: &CudaTensorSet,
@@ -54,6 +54,9 @@ pub(super) fn load(
         )),
         routed if routed_is_mxfp8(routed) => RoutedSharedMoeWeights::MxFp8(Box::new(
             MxFp8ExpertWeights::load(tensors, routed, experts, hidden, intermediate)?,
+        )),
+        routed if Float8ExpertWeights::binds(routed) => RoutedSharedMoeWeights::Float8(Box::new(
+            Float8ExpertWeights::load(backend, catalog, routed, (experts, hidden, intermediate))?,
         )),
         RoutedExpertBindings::Individual { .. } => RoutedSharedMoeWeights::NvFp4(Box::new(
             nvfp4::load(backend, catalog, bindings, experts, hidden, intermediate)?,

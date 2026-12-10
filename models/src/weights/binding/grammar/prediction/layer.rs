@@ -1,6 +1,7 @@
 //! Binding grammar of a prediction module that is one decoder layer (Qwen3.5's
 //! `mtp.layers.N`): attention projections with learned Q/K norms where the
-//! spec declares them, and a dense or shared-routed gated feed-forward.
+//! spec declares them, and a dense or shared-routed gated feed-forward whose
+//! experts are stacked (separate or fused gate/up) or stored one by one.
 
 use crate::{
     semantic::{DecoderLayerSpec, FeedForwardSpec, MixerSpec, QkNormalization},
@@ -40,12 +41,22 @@ pub(super) fn complete(module: &DecoderLayerSpec, has: &dyn Fn(LayerTensorRole) 
         FeedForwardSpec::Dense { .. } => {
             gated(|projection| LayerTensorRole::FeedForwardProjection { projection })
         },
-        FeedForwardSpec::Routed { shared: Some(shared), .. } => {
+        FeedForwardSpec::Routed { routed, shared: Some(shared) } => {
             let expert =
-                |projection| has(LayerTensorRole::ExpertProjection { expert: None, projection });
-            let experts = (expert(ExpertProjectionRole::Gate) && expert(ExpertProjectionRole::Up)
-                || expert(ExpertProjectionRole::GateUp))
-                && expert(ExpertProjectionRole::Down);
+                |expert, projection| has(LayerTensorRole::ExpertProjection { expert, projection });
+            let stacked = |projection| expert(None, projection);
+            let separate = stacked(ExpertProjectionRole::Gate)
+                && stacked(ExpertProjectionRole::Up)
+                && stacked(ExpertProjectionRole::Down);
+            let fused =
+                stacked(ExpertProjectionRole::GateUp) && stacked(ExpertProjectionRole::Down);
+            // FP8 releases store every expert of the module on its own.
+            let individual = (0..routed.expert_count).all(|index| {
+                [ExpertProjectionRole::Gate, ExpertProjectionRole::Up, ExpertProjectionRole::Down]
+                    .into_iter()
+                    .all(|projection| expert(Some(index), projection))
+            });
+            let experts = usize::from(separate) + usize::from(fused) + usize::from(individual) == 1;
             has(LayerTensorRole::Router)
                 && experts
                 && gated(|projection| LayerTensorRole::SharedExpertProjection { projection })

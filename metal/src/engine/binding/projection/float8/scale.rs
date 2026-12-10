@@ -28,10 +28,8 @@ pub(super) fn valid(format: Float8Quantization, has_scale: bool) -> bool {
         && format.scale_granularity == Float8ScaleGranularity::None
         && format.scale_dtype.is_none()
         && !has_scale;
-    let explicit = matches!(
-        format.scale_mode,
-        Float8ScaleMode::Multiplier | Float8ScaleMode::InverseMultiplier
-    ) && !matches!(format.scale_granularity, Float8ScaleGranularity::None)
+    let explicit = format.scale_mode == Float8ScaleMode::Multiplier
+        && !matches!(format.scale_granularity, Float8ScaleGranularity::None)
         && matches!(
             format.scale_dtype,
             Some(Float8ParameterDType::BF16 | Float8ParameterDType::F32)
@@ -64,12 +62,7 @@ pub(super) fn prepare(
         None => scale,
     };
     let scale = scale.astype(Dtype::Float32, stream)?;
-    let array = if format.scale_mode == Float8ScaleMode::InverseMultiplier {
-        Array::from_native(stream.native().graph().reciprocal(scale.native())?)?
-    } else {
-        scale
-    };
-    Ok(Prepared { array, geometry })
+    Ok(Prepared { array: scale, geometry })
 }
 
 fn require_dtype(scale: &Array, format: Float8Quantization, binding: &TensorBinding) -> Result<()> {

@@ -20,7 +20,7 @@ impl DirectFp8CheckpointWeight {
         else {
             return Err(unsupported(&binding.source, "requires a logical matrix shape"));
         };
-        let (value_format, scale_geometry, inverse_scale, activation) =
+        let (value_format, scale_geometry, activation) =
             execution_contract(&binding.source, *format, *input_features, *output_features)?;
         let (weight_dtype, weight_name) = match value_format {
             DirectFp8Format::E4M3 => (CudaTensorDType::F8E4M3, "F8_E4M3"),
@@ -47,7 +47,8 @@ impl DirectFp8CheckpointWeight {
             output_features: *output_features,
             format: value_format,
             scale: scale_geometry,
-            inverse_scale,
+            // Every checkpoint scale multiplies (`weight_scale_inv` too).
+            inverse_scale: false,
             activation,
         })
     }

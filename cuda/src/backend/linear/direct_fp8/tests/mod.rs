@@ -13,30 +13,24 @@ fn maps_only_unambiguous_direct_fp8_scale_contracts() -> Result<()> {
     let tensor = contract(Float8ScaleGranularity::Tensor, Float8ScaleMode::Multiplier);
     assert_eq!(
         execution_contract("weight", tensor, 128, 64)?,
-        (DirectFp8Format::E4M3, DirectFp8Scale::Tensor, false, DirectFp8Activation::Bf16,)
+        (DirectFp8Format::E4M3, DirectFp8Scale::Tensor, DirectFp8Activation::Bf16)
     );
-    let inverse =
-        contract(Float8ScaleGranularity::OutputChannel, Float8ScaleMode::InverseMultiplier);
+    let channel = contract(Float8ScaleGranularity::OutputChannel, Float8ScaleMode::Multiplier);
     assert_eq!(
-        execution_contract("weight", inverse, 128, 64)?,
-        (
-            DirectFp8Format::E4M3,
-            DirectFp8Scale::OutputChannel,
-            true,
-            DirectFp8Activation::Bf16,
-        )
+        execution_contract("weight", channel, 128, 64)?,
+        (DirectFp8Format::E4M3, DirectFp8Scale::OutputChannel, DirectFp8Activation::Bf16)
     );
     let mut bf16 = tensor;
     bf16.scale_dtype = Some(Float8ParameterDType::BF16);
     assert_eq!(
         execution_contract("weight", bf16, 128, 64)?,
-        (DirectFp8Format::E4M3, DirectFp8Scale::Tensor, false, DirectFp8Activation::Bf16,)
+        (DirectFp8Format::E4M3, DirectFp8Scale::Tensor, DirectFp8Activation::Bf16)
     );
     let mut e5m2 = tensor;
     e5m2.format = Float8Format::E5M2;
     assert_eq!(
         execution_contract("weight", e5m2, 128, 64)?,
-        (DirectFp8Format::E5M2, DirectFp8Scale::Tensor, false, DirectFp8Activation::Bf16,)
+        (DirectFp8Format::E5M2, DirectFp8Scale::Tensor, DirectFp8Activation::Bf16)
     );
     e5m2.activation_scale = Float8ActivationScale::DynamicToken;
     assert!(execution_contract("weight", e5m2, 128, 64).is_err());
@@ -48,7 +42,6 @@ fn maps_only_unambiguous_direct_fp8_scale_contracts() -> Result<()> {
         (
             DirectFp8Format::E4M3,
             DirectFp8Scale::Tensor,
-            false,
             DirectFp8Activation::StaticE4M3Tensor,
         )
     );
@@ -56,13 +49,13 @@ fn maps_only_unambiguous_direct_fp8_scale_contracts() -> Result<()> {
     assert!(execution_contract("weight", static_e4m3, 128, 64).is_err());
     static_e4m3.scale_dtype = Some(Float8ParameterDType::BF16);
     assert_eq!(
-        execution_contract("weight", static_e4m3, 128, 64)?.3,
+        execution_contract("weight", static_e4m3, 128, 64)?.2,
         DirectFp8Activation::StaticE4M3Tensor
     );
     let unscaled = Float8Quantization::unscaled(Float8Format::E5M2);
     assert_eq!(
         execution_contract("weight", unscaled, 128, 64)?,
-        (DirectFp8Format::E5M2, DirectFp8Scale::Tensor, false, DirectFp8Activation::Bf16,)
+        (DirectFp8Format::E5M2, DirectFp8Scale::Tensor, DirectFp8Activation::Bf16)
     );
     let mut incomplete = unscaled;
     incomplete.scale_dtype = Some(Float8ParameterDType::F32);
@@ -94,7 +87,6 @@ fn maps_exact_and_declared_padded_block_grids() -> Result<()> {
                 output_block_size: 1,
                 input_block_size: 32,
             },
-            false,
             DirectFp8Activation::Bf16,
         )
     );
@@ -117,7 +109,6 @@ fn maps_exact_and_declared_padded_block_grids() -> Result<()> {
                 output_block_size: 32,
                 input_block_size: 32,
             },
-            false,
             DirectFp8Activation::Bf16,
         )
     );
