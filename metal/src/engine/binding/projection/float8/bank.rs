@@ -92,10 +92,11 @@ fn expert(
         return Err(invalid(binding, "requires a weight scale"));
     };
     let [output, input] = matrix_shape(binding)?;
-    let weight = tensors.get(&binding.source)?;
+    // Taken, so the stacked bank is the experts' only resident copy.
+    let weight = tensors.take(&binding.source)?;
     require(&weight, Dtype::Uint8, &[output, input], binding, "weight")?;
     let prepared =
-        scale::prepare(Some(tensors.get(scale_name)?), *format, output, input, binding, stream)?;
+        scale::prepare(Some(tensors.take(scale_name)?), *format, output, input, binding, stream)?;
     let graph = stream.native().graph();
     let decoded = Array::from_native(graph.from_fp8(weight.native(), mirtal::DType::Float32)?)?;
     let scales = match prepared.geometry {
