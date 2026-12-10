@@ -114,8 +114,8 @@ fn finish_attaches_released_text_to_withheld_ids() {
 #[test]
 fn routes_xml_markers_and_body_outside_visible_content() {
     let mut normalizer = normalizer(Markers {
-        xml_tool_start: vec![20],
-        xml_tool_end: vec![21],
+        tool_open: vec![(20, ToolSyntax::Xml)],
+        tool_close: vec![(21, ToolSyntax::Xml)],
         ..Default::default()
     });
     for (id, text) in
@@ -136,8 +136,8 @@ fn tool_markup_inside_reasoning_is_not_executed() {
     let mut normalizer = normalizer(Markers {
         reasoning: vec![1],
         content: vec![2],
-        xml_tool_start: vec![20],
-        xml_tool_end: vec![21],
+        tool_open: vec![(20, ToolSyntax::Xml)],
+        tool_close: vec![(21, ToolSyntax::Xml)],
         ..Default::default()
     });
     assert!(normalizer.push(1, String::new()).is_none());
@@ -157,8 +157,8 @@ fn tool_markup_inside_reasoning_is_not_executed() {
 #[test]
 fn literal_xml_without_tools_stays_visible_text() {
     let mut normalizer = normalizer(Markers {
-        xml_tool_start: vec![20],
-        xml_tool_end: vec![21],
+        tool_open: vec![(20, ToolSyntax::Xml)],
+        tool_close: vec![(21, ToolSyntax::Xml)],
         ..Default::default()
     })
     .without_tool_protocol();
@@ -172,8 +172,8 @@ fn literal_xml_without_tools_stays_visible_text() {
 #[test]
 fn constrained_tool_keeps_literal_markers_and_following_text_in_arguments() {
     let mut normalizer = normalizer(Markers {
-        xml_tool_start: vec![20],
-        xml_tool_end: vec![21],
+        tool_open: vec![(20, ToolSyntax::Xml)],
+        tool_close: vec![(21, ToolSyntax::Xml)],
         content: vec![2],
         reasoning: vec![1],
         ..Default::default()
@@ -196,8 +196,8 @@ fn constrained_tool_keeps_literal_markers_and_following_text_in_arguments() {
 fn constrained_reasoning_keeps_channels_and_literal_json_markers_separate() {
     let mut n = normalizer(Markers {
         content: vec![2],
-        xml_tool_start: vec![3],
-        xml_tool_end: vec![4],
+        tool_open: vec![(3, ToolSyntax::Xml)],
+        tool_close: vec![(4, ToolSyntax::Xml)],
         ..Markers::default()
     })
     .with_constrained_reasoning(2);
@@ -220,4 +220,5 @@ fn constrained_reasoning_keeps_channels_and_literal_json_markers_separate() {
     assert_eq!(n.finish("tail".into()).map(|t| t.channel), None);
 }
 
+mod gemma;
 mod literal;

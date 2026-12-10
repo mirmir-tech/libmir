@@ -109,7 +109,8 @@ The default preserves existing model rendering. Explicit modes require a
 Jinja `enable_thinking` input or a supported built-in Qwen/Gemma template;
 unsupported templates and image requests reject explicit modes.
 `GenerationOverrides::max_tokens` counts all generated tokens, including
-reasoning and final content. For enabled, schema-constrained XML tools on Metal or CUDA,
+reasoning and final content. For enabled, schema-constrained native tools (Qwen-style
+XML or Gemma 4 calls) on Metal or CUDA,
 `GenerationRequest::reasoning_token_budget` optionally caps reasoning inside that
 total. At the cap, a device mask selects only the native reasoning delimiter;
 the tool grammar owns all following tokens. Natural early exits are unchanged.
