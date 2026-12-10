@@ -1,9 +1,11 @@
 mod diagnostic;
+mod gemma;
 #[cfg(test)]
 mod tests;
 mod xml;
 
 use foundation::conversation::{Conversation, ToolCall, ToolChoice};
+use models::chat::ToolSyntax;
 
 use crate::{Error, Result, ToolCallError};
 
@@ -16,8 +18,11 @@ pub(super) fn normalize(payload: &str, conversation: &Conversation) -> Result<St
             ToolChoice::Auto | ToolChoice::None => Ok(String::new()),
         };
     }
-    let calls = if payload.trim_start().starts_with("<tool_call>") {
+    let start = payload.trim_start();
+    let calls = if start.starts_with(ToolSyntax::Xml.open()) {
         xml::parse(payload, &conversation.tools)?
+    } else if start.starts_with(ToolSyntax::Gemma.open()) {
+        gemma::parse(payload, &conversation.tools)?
     } else {
         ToolCall::parse_mistral(payload).map_err(ToolCallError::Malformed)?
     };

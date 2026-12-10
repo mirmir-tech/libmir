@@ -29,24 +29,12 @@ impl Phase {
             }
             return Ok((prefix.clone(), Self::Grammar));
         }
-        let descriptor = model.descriptor();
-        let prefix = descriptor
+        let prefix = model
+            .descriptor()
             .template()
             .named_tool_prefix(&request.conversation)?
-            .ok_or_else(|| invalid("schema mode requires an explicitly named XML tool"))?;
-        let end = descriptor
-            .tokenizer()
-            .xml_reasoning_end_token(prepared.prompt_text())
-            .ok_or_else(|| {
-                invalid("schema reasoning requires a native think prefix and atomic closing token")
-            })?;
-        Ok((
-            prefix,
-            Self::Reasoning {
-                end,
-                allowance: Allowance::new(request.reasoning_token_budget),
-            },
-        ))
+            .ok_or_else(|| invalid("schema mode requires an explicitly named native tool"))?;
+        Ok((prefix, Self::prepare_content(model, request, prepared)?))
     }
 
     /// The phase before constrained content: inside a reasoning block the

@@ -10,8 +10,9 @@ fn constrained_json_preserves_all_protocol_markers() {
         channel_body: vec![5],
         channel_end: vec![6],
         tool_calls: vec![7],
-        xml_tool_start: vec![8],
-        xml_tool_end: vec![9],
+        tool_open: vec![(8, ToolSyntax::Xml)],
+        tool_close: vec![(9, ToolSyntax::Xml)],
+        tool_quote: vec![],
     };
     let mut n = normalizer(markers);
     let mut text = String::new();
