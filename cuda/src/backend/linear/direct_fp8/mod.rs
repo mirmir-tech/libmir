@@ -11,9 +11,11 @@ use crate::{
     },
 };
 
+mod blockwise;
 mod candidate;
 mod contract;
 mod embedding;
+pub(in crate::backend) use blockwise::{BlockwiseScratch, BlockwiseScratchKey};
 use contract::{execution_contract, unsupported};
 pub use embedding::DirectFp8EmbeddingLookup;
 mod load;
@@ -56,12 +58,19 @@ pub(in crate::backend) struct DirectFp8Layout {
 #[derive(Clone, Debug)]
 /// Prepared BF16-input projection retaining direct checkpoint tensors.
 pub struct DirectFp8Bf16Linear {
-    operation: candidate::Candidate,
+    operation: Execution,
     stream: mircuda::Stream,
     spec: DirectFp8Spec,
     scale_dtype: Option<CudaTensorDType>,
     identity_scale: Option<DeviceBuffer<f32>>,
     has_bias: bool,
+}
+
+/// The portable or tuned candidates, or the blockwise prefill product.
+#[derive(Clone, Debug)]
+enum Execution {
+    Candidate(candidate::Candidate),
+    Blockwise(std::sync::Arc<blockwise::BlockwiseLinear>),
 }
 
 impl DirectFp8CheckpointWeight {
@@ -100,8 +109,19 @@ impl DirectFp8CheckpointWeight {
                     .is_some_and(|value| value.dtype() == CudaTensorDType::F32)))
         .then(|| identity_scale(backend))
         .transpose()?;
-        let operation =
-            tuning::prepare(backend, self, spec, tensor_core_scale, identity_scale.as_ref())?;
+        let blockwise = (self.scales.is_some() && blockwise::admitted(backend, spec))
+            .then(|| blockwise::BlockwiseLinear::prepare(backend, spec))
+            .transpose()?;
+        let operation = match blockwise {
+            Some(linear) => Execution::Blockwise(std::sync::Arc::new(linear)),
+            None => Execution::Candidate(tuning::prepare(
+                backend,
+                self,
+                spec,
+                tensor_core_scale,
+                identity_scale.as_ref(),
+            )?),
+        };
         Ok(DirectFp8Bf16Linear {
             operation,
             stream: backend.inner.stream.clone(),
@@ -142,8 +162,22 @@ impl DirectFp8Bf16Linear {
         output: &mut DeviceBuffer<bf16>,
     ) -> Result<()> {
         self.validate_weight(weight)?;
-        self.operation
-            .execute(&self.stream, input, weight, self.identity_scale.as_ref(), output)
+        match &self.operation {
+            Execution::Candidate(candidate) => {
+                candidate.execute(&self.stream, input, weight, self.identity_scale.as_ref(), output)
+            },
+            Execution::Blockwise(linear) => {
+                let weight_bytes =
+                    weight.weight.as_f8_e4m3().ok_or_else(|| Error::DTypeMismatch {
+                        name: weight.weight.name().into(),
+                        expected: "F8_E4M3",
+                    })?;
+                let scales = weight.scales.as_ref().ok_or(Error::InvalidExecutionPlan(
+                    "blockwise direct FP8 needs block scales",
+                ))?;
+                linear.execute(&self.stream, input, weight_bytes, scales, output)
+            },
+        }
     }
 
     fn validate_weight(&self, weight: &DirectFp8CheckpointWeight) -> Result<()> {

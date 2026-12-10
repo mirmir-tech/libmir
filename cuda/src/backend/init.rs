@@ -132,6 +132,8 @@ impl CudaBackend {
                 gated_attention_scratch: ScratchPool::default(),
                 kimi_delta_scratch: ScratchPool::default(),
                 selected_dense_scratch: ScratchPool::default(),
+                float8_expert_scratch: ScratchPool::default(),
+                direct_fp8_blockwise_scratch: ScratchPool::default(),
                 shared_moe_scratch: ScratchPool::default(),
                 gated_delta_batches: ScratchPool::default(),
                 latent_moe_scratch: ScratchPool::default(),

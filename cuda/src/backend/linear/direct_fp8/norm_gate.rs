@@ -19,7 +19,11 @@ impl DirectFp8Bf16Linear {
         output: &mut DeviceBuffer<bf16>,
     ) -> Result<bool> {
         self.validate_weight(weight)?;
-        self.operation.execute_norm_gate(
+        // The blockwise product has no fused norm gate; callers run it apart.
+        let super::Execution::Candidate(candidate) = &self.operation else {
+            return Ok(false);
+        };
+        candidate.execute_norm_gate(
             &self.stream, input, gate, norm, weight, epsilon, weight_shift, value_heads,
             gate_stride, gate_offset, output,
         )

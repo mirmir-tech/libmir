@@ -56,7 +56,7 @@ pub(super) fn float8(
 ) -> Result<SharedRoutedExecution> {
     Ok(SharedRoutedExecution::Float8 {
         router: router(backend, config, weights, tokens)?,
-        experts: Box::new(crate::backend::linear::Float8GatheredMoeBf16::new(
+        experts: Box::new(crate::backend::linear::Float8RoutedMoeBf16::new(
             backend,
             tokens,
             config.top_k,

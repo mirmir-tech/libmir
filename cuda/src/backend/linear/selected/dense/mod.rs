@@ -132,19 +132,8 @@ impl SelectedDenseMoeBf16 {
             let down_bias =
                 down.bias.as_ref().and_then(crate::CudaTensor::as_bf16).unwrap_or(fallback);
             return expert_major.tensor_core.execute(
-                &self.operation,
-                &self.stream,
-                input,
-                selected,
-                routing,
-                gate_weight,
-                gate_bias,
-                down_weight,
-                down_bias,
-                intermediate,
-                &mut scratch.down_partial,
-                output,
-                &dispatch,
+                &self.operation, &self.stream, input, routing, gate_weight, gate_bias, down_weight,
+                down_bias, intermediate, output, &dispatch,
             );
         }
         self.operation.gated(&self.stream, &mut gate)?;

@@ -38,7 +38,7 @@ pub(super) enum SharedRoutedExecution {
     },
     Float8 {
         router: BoundRouter,
-        experts: Box<crate::backend::linear::Float8GatheredMoeBf16>,
+        experts: Box<crate::backend::linear::Float8RoutedMoeBf16>,
     },
     NvFp4(Box<nvfp4::NvFp4RoutedExecution>),
     Ggml(Box<ggml::GgmlRoutedExecution>),

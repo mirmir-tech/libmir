@@ -167,6 +167,10 @@ struct CudaRuntime {
         scratch_pool::ScratchPool<gated_delta::KimiDeltaScratchKey, gated_delta::KimiDeltaScratch>,
     selected_dense_scratch:
         scratch_pool::ScratchPool<linear::SelectedDenseScratchKey, linear::SelectedDenseScratch>,
+    float8_expert_scratch:
+        scratch_pool::ScratchPool<linear::Float8ExpertScratchKey, linear::Float8ExpertScratch>,
+    direct_fp8_blockwise_scratch:
+        scratch_pool::ScratchPool<linear::BlockwiseScratchKey, linear::BlockwiseScratch>,
     shared_moe_scratch: scratch_pool::ScratchPool<
         shared::moe::AffineSharedMoeScratchKey,
         shared::moe::AffineSharedMoeScratch,

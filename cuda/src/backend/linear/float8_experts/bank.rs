@@ -1,5 +1,7 @@
 //! Contiguous device banks of block-scaled E4M3 experts, stacked from the
-//! per-expert tensors FP8 releases store (`mlp.experts.N.*_proj`).
+//! per-expert tensors FP8 releases store (`mlp.experts.N.*_proj`). Gate and
+//! up share one bank, `[gate | up]` per expert; whole scale tiles keep each
+//! part's scale rows apart.
 
 use std::{
     fs::File,
@@ -38,27 +40,33 @@ struct Source<'a> {
 }
 
 impl Float8ExpertBank {
+    /// Stacks every expert's `parts` (gate then up, or down alone) into one
+    /// `[experts, parts x output, input]` bank with matching scale rows.
     pub(super) fn load(
         backend: &CudaBackend,
         catalog: &TensorCatalog,
-        bindings: &[&TensorBinding],
+        parts: &[Vec<&TensorBinding>],
         output_features: usize,
         input_features: usize,
     ) -> Result<Self> {
-        let sources = bindings
-            .iter()
+        let experts = parts.first().map_or(0, Vec::len);
+        if experts == 0 || parts.iter().any(|part| part.len() != experts) {
+            return Err(unsupported("parts with different expert counts"));
+        }
+        let sources = (0..experts)
+            .flat_map(|expert| parts.iter().map(move |part| part[expert]))
             .map(|binding| Source::of(catalog, binding, output_features, input_features))
             .collect::<Result<Vec<_>>>()?;
-        let block = sources.first().ok_or_else(|| unsupported("an empty bank"))?.block;
+        let block = sources[0].block;
         if sources.iter().any(|source| source.block != block) {
             return Err(unsupported("experts with different scale tiles"));
         }
         let spec = Float8ExpertSpec {
             input_rows: 1,
             selections_per_input: 1,
-            experts: sources.len(),
+            experts,
             input_features,
-            output_features,
+            output_features: output_features * parts.len(),
             block,
         }
         .validate()?;
@@ -67,13 +75,13 @@ impl Float8ExpertBank {
         for (source, target) in sources.iter().zip(weight.chunks_exact_mut(matrix)) {
             read(source.weight, target)?;
         }
-        let per_expert = spec.scale_elements()? / sources.len();
+        let per_source = spec.scale_elements()? / sources.len();
         let mut scales = Vec::with_capacity(spec.scale_elements()?);
         for source in &sources {
             let mut bytes = vec![0_u8; source.scale.payload_bytes()?];
             read(source.scale, &mut bytes)?;
             let values = decode(&bytes, source.dtype);
-            if values.len() != per_expert {
+            if values.len() != per_source {
                 return Err(unsupported("a scale grid that does not match its tiles"));
             }
             scales.extend(values);
@@ -81,8 +89,8 @@ impl Float8ExpertBank {
         Ok(Self {
             weight: upload(backend, &weight)?,
             scales: upload(backend, &scales)?,
-            experts: sources.len(),
-            output_features,
+            experts,
+            output_features: spec.output_features,
             input_features,
             block,
         })
