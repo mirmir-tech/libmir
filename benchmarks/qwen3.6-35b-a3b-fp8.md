@@ -67,7 +67,7 @@ With the 8-bit head the geometric means become PP 122.2%, TG 125.6% and TTFT
 | Machine | Apple M5 Pro |
 | Memory | 64 GiB unified |
 | macOS | 27.2.1 |
-| mirmir | mirmir `ff9e16d`, libmir `f7f52a34` (2026-12-11), MLX 0.32.4 |
+| mirmir | mirmir `ff9e16d`, libmir `e7e5d1b3` (2026-12-11), MLX 0.32.4 |
 | Reference | MLX-LM 0.32.2, MLX 0.32.4, on its 8-bit conversion of the same release |
 | Cells | 6 on both engines |
 
@@ -82,23 +82,23 @@ projections again to the same 8-bit affine format and keeps its BF16 router,
 
 | Metric | mirmir | MLX-LM | Ratio | Cell wins |
 |:---|---:|---:|---:|---:|
-| PP tok/s | 2,394.9 | 2,268.8 | 105.6% | 4/6 |
-| TG tok/s | 77.02 | 88.16 | 87.4% | 0/6 |
-| TTFT ms | 2,723 | 2,883 | 0.945× | 4/6 |
+| PP tok/s | 2,464.8 | 2,268.6 | 108.6% | 4/6 |
+| TG tok/s | 83.69 | 88.18 | 94.9% | 0/6 |
+| TTFT ms | 2,645 | 2,883 | 0.917× | 4/6 |
 
 | Depth | Phase | C | PP mirmir | PP MLX | PP % | TG mirmir | TG 8-bit head | TG MLX | TG % | TTFT mirmir ms | TTFT MLX ms | TTFT × |
 |---:|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 0 | plain | 1 | 2,759 | 2,338 | 118.0% | 55.3 | 66.0 | 61.5 | 89.9% | 746 | 889 | 0.839× |
-| 0 | plain | 4 | 2,750 | 2,425 | 113.4% | 113.6 | 120.4 | 137.2 | 82.8% | 2,995 | 3,393 | 0.883× |
-| 8,192 | load | 1 | 2,370 | 2,219 | 106.8% | 54.5 | 63.9 | 58.7 | 92.8% | 3,464 | 3,709 | 0.934× |
-| 8,192 | reuse | 1 | 2,016 | 2,121 | 95.0% | 54.1 | 63.4 | 58.7 | 92.2% | 1,017 | 975 | 1.043× |
-| 8,192 | load | 4 | 2,606 | 2,298 | 113.4% | 107.4 | 113.9 | 128.4 | 83.6% | 12,598 | 14,291 | 0.882× |
-| 8,192 | reuse | 4 | 1,997 | 2,224 | 89.8% | 104.9 | 109.6 | 125.8 | 83.4% | 4,114 | 3,683 | 1.117× |
+| 0 | plain | 1 | 2,755 | 2,338 | 117.8% | 54.7 | 66.3 | 61.5 | 89.0% | 748 | 889 | 0.841× |
+| 0 | plain | 4 | 2,859 | 2,425 | 117.9% | 136.2 | 147.4 | 137.2 | 99.3% | 2,880 | 3,393 | 0.849× |
+| 8,192 | load | 1 | 2,426 | 2,219 | 109.3% | 54.5 | 64.5 | 58.7 | 92.8% | 3,384 | 3,709 | 0.912× |
+| 8,192 | reuse | 1 | 2,028 | 2,121 | 95.6% | 54.1 | 63.8 | 58.7 | 92.1% | 1,010 | 975 | 1.037× |
+| 8,192 | load | 4 | 2,629 | 2,298 | 114.4% | 127.2 | 133.4 | 128.4 | 99.1% | 12,487 | 14,291 | 0.874× |
+| 8,192 | reuse | 4 | 2,201 | 2,224 | 99.0% | 122.8 | 129.4 | 125.8 | 97.6% | 3,723 | 3,683 | 1.011× |
 
-With the 8-bit head the geometric means become PP 105.3%, TG 97.4% and TTFT
-0.947× of MLX-LM. On the 8-bit conversion itself mirmir reaches PP 109.1%,
-TG 107.8% and TTFT 0.914× of MLX-LM; the remaining decode gap at concurrency 4
-lies in the release's BF16 tensors, not in the shared 8-bit format.
+With the 8-bit head the geometric means become PP 107.0%, TG 106.7% (6/6
+cells) and TTFT 0.932× of MLX-LM. On the 8-bit conversion itself mirmir
+reaches PP 109.1%, TG 107.8% and TTFT 0.914×, so with the 8-bit head the FP8
+release decodes as fast as the conversion.
 
 Raw results, the conversion scripts and a single-request prefill test are in
 Workmir's `benchmarks/runs/20261211T061518Z-qwen36-fp8-gb10` and

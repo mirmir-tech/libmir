@@ -97,13 +97,13 @@ the ratios.
 | [Gemma 4 26B-A4B IT 4-bit](gemma4-26b-a4b-it-4bit.md) | Apple M5 Pro<br>64 GiB | 1,846.4 / 1,595.4<br>115.7% · 16/32 wins | 104.97 / 87.63<br>119.8% · 31/32 wins | 6,258 / 7,040<br>0.889× · 16/32 wins | 4 of 36 |
 | [Qwen3-4B BF16](qwen3-4b.md) | Apple M5 Pro<br>64 GiB | 1,841.5 / 1,738.0<br>106.0% · 21/28 wins | 55.33 / 54.67<br>101.2% · 18/28 wins | 5,583 / 5,846<br>0.955× · 21/28 wins | 8 of 36 |
 | [Qwen3.8-27B 4-bit](qwen3.8-27b-4bit.md) | Apple M5 Pro<br>64 GiB | 352.3 / 351.7<br>100.2% · 3/26 wins | 27.19 / 26.66<br>102.0% · 10/26 wins | 25,070 / 24,902<br>1.007× · 3/26 wins | 10 of 36 |
-| [Qwen3.6-35B-A3B FP8](qwen3.6-35b-a3b-fp8.md) | Apple M5 Pro<br>64 GiB | 2,394.9 / 2,268.8<br>105.6% · 4/6 wins | 77.02 / 88.16<br>87.4% · 0/6 wins | 2,723 / 2,883<br>0.945× · 4/6 wins | 0 of 6 |
+| [Qwen3.6-35B-A3B FP8](qwen3.6-35b-a3b-fp8.md) | Apple M5 Pro<br>64 GiB | 2,464.8 / 2,268.6<br>108.6% · 4/6 wins | 83.69 / 88.18<br>94.9% · 0/6 wins | 2,645 / 2,883<br>0.917× · 4/6 wins | 0 of 6 |
 
 Qwen3.6-35B-A3B FP8 is a 6-cell matrix (depths 0 and 8,192, concurrency 1 and
-4) on 2026-12-11 with libmir `f7f52a34`. MLX-LM cannot load the FP8 release and
+4) on 2026-12-11 with libmir `e7e5d1b3`. MLX-LM cannot load the FP8 release and
 runs its own 8-bit conversion of it; mirmir runs the release, whose BF16
 `lm_head` and router it keeps. The [page](qwen3.6-35b-a3b-fp8.md) has the
-opt-in 8-bit head (TG 97.4%) and mirmir on the conversion (TG 107.8%).
+opt-in 8-bit head (TG 106.7%) and mirmir on the conversion (TG 107.8%).
 
 ## Metal — GGUF
 
