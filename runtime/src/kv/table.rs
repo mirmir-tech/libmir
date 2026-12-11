@@ -3,6 +3,7 @@ use super::BlockId;
 #[derive(Debug, Clone, Default)]
 pub struct BlockTable {
     blocks: Vec<BlockId>,
+    generations: Vec<u64>,
     block_size: usize,
     token_len: usize,
 }
@@ -12,13 +13,19 @@ impl BlockTable {
     pub fn with_block_size(block_size: usize) -> Self {
         Self {
             blocks: Vec::new(),
+            generations: Vec::new(),
             block_size,
             token_len: 0,
         }
     }
 
     pub fn push(&mut self, block: BlockId) {
+        self.push_with_generation(block, 0);
+    }
+
+    pub fn push_with_generation(&mut self, block: BlockId, generation: u64) {
         self.blocks.push(block);
+        self.generations.push(generation);
     }
 
     pub fn set_token_len(&mut self, token_len: usize) {
@@ -28,6 +35,11 @@ impl BlockTable {
     #[must_use]
     pub fn blocks(&self) -> &[BlockId] {
         &self.blocks
+    }
+
+    #[must_use]
+    pub fn generations(&self) -> &[u64] {
+        &self.generations
     }
 
     #[must_use]

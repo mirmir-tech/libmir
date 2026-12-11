@@ -115,12 +115,22 @@ impl DecoderCache {
         token_len: Option<usize>,
         stream: &Stream,
     ) -> Result<()> {
+        self.bind_blocks_with_generations(blocks, &[], token_len, stream)
+    }
+
+    pub(crate) fn bind_blocks_with_generations(
+        &mut self,
+        blocks: &[BlockId],
+        generations: &[u64],
+        token_len: Option<usize>,
+        stream: &Stream,
+    ) -> Result<()> {
         match &mut self.storage {
-            CacheStorage::Attention(caches) => caches
-                .iter_mut()
-                .try_for_each(|cache| cache.bind_blocks(blocks, token_len, stream)),
+            CacheStorage::Attention(caches) => caches.iter_mut().try_for_each(|cache| {
+                cache.bind_blocks_with_generations(blocks, generations, token_len, stream)
+            }),
             CacheStorage::HybridLinear(layers) => {
-                hybrid::bind_blocks(layers, blocks, token_len, stream)
+                hybrid::bind_blocks(layers, blocks, generations, token_len, stream)
             },
         }
     }

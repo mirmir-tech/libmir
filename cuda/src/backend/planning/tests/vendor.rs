@@ -42,10 +42,40 @@ fn sm12_decode_heuristic_depends_on_operation_geometry() -> Result<()> {
             .execution(),
         DenseExecution::Matrix
     );
-    assert_eq!(
-        sm12.plan_dense(DensePlanRequest { tokens: 2, ..request })?.execution(),
-        DenseExecution::Matrix
-    );
+    assert_eq!(planner(11)?.plan_dense(request)?.execution(), DenseExecution::Matrix);
+    Ok(())
+}
+
+#[test]
+fn sm12_few_rows_read_each_weight_row_once() -> Result<()> {
+    let sm12 = planner(12)?;
+    let request = DensePlanRequest {
+        phase: ExecutionPhase::Decode,
+        role: DenseRole::DenseGateUp,
+        tokens: 2,
+        input_features: 2_304,
+        output_features: 4_096,
+    };
+    for tokens in [2, 10, mircuda::DENSE_VECTOR_MAX_TOKENS] {
+        let plan = sm12.plan_dense(DensePlanRequest { tokens, ..request })?;
+        assert_eq!(plan.execution(), DenseExecution::Vector);
+        assert_eq!(plan.source(), PlanSource::Heuristic);
+    }
+    for other in [
+        DensePlanRequest {
+            tokens: mircuda::DENSE_VECTOR_MAX_TOKENS + 1,
+            ..request
+        },
+        DensePlanRequest { input_features: 2_306, ..request },
+    ] {
+        assert_eq!(sm12.plan_dense(other)?.execution(), DenseExecution::Matrix);
+    }
+    // Batched decode often plans as prefill.
+    let prefill = DensePlanRequest {
+        phase: ExecutionPhase::Prefill,
+        ..request
+    };
+    assert_eq!(sm12.plan_dense(prefill)?.execution(), DenseExecution::Vector);
     assert_eq!(planner(11)?.plan_dense(request)?.execution(), DenseExecution::Matrix);
     Ok(())
 }

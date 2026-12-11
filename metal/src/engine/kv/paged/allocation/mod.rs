@@ -1,4 +1,4 @@
-use super::{PagedStore, Storage, lock, single_run};
+use super::{PagedStore, Storage, lock};
 use crate::engine::{Array, Error, Result, Stream};
 
 const PAGE_TABLE_STEP: usize = 64;
@@ -16,13 +16,23 @@ pub(super) fn ensure(
     let needed = end.div_ceil(store.page_size);
     if store.storage.is_none() {
         let initial = super::pool::growth_target(0, needed.max(1), store.capacity)?;
-        let arena = store
-            .pool
-            .acquire(store.layer, store.page_size, store.format, keys, initial, stream)?;
+        let arena = store.pool.acquire(
+            store.layer,
+            store.page_size,
+            store.format,
+            keys,
+            super::pool::ArenaSize { initial, maximum: store.capacity },
+            stream,
+        )?;
         let (arena_capacity, initial_ids) = {
             let mut guard = lock(&arena)?;
             let ids = desired_page_ids(store, &[], needed, &mut guard)?;
-            if guard.grow(required_pages(&ids), store.capacity, stream)? {
+            let generations = if store.bound_blocks.is_some() {
+                store.bound_generations.as_slice()
+            } else {
+                &[]
+            };
+            if guard.provide(&ids, generations, store.capacity, stream)? {
                 store.pool.note_outgrown();
             }
             let cap = guard.capacity;
@@ -46,7 +56,12 @@ pub(super) fn ensure(
         let storage = store.storage.as_ref().ok_or(Error::NullHandle("paged storage"))?;
         let mut guard = lock(&storage.arena)?;
         let ids = desired_page_ids(store, &storage.page_ids, needed, &mut guard)?;
-        if guard.grow(required_pages(&ids), store.capacity, stream)? {
+        let generations = if store.bound_blocks.is_some() {
+            store.bound_generations.as_slice()
+        } else {
+            &[]
+        };
+        if guard.provide(&ids, generations, store.capacity, stream)? {
             store.pool.note_outgrown();
         }
         let cap = guard.capacity;
@@ -160,12 +175,6 @@ fn desired_page_ids(
     }
 }
 
-/// The pages an arena holds for `ids`: up to the highest, as it is indexed
-/// by them directly.
-fn required_pages(ids: &[u32]) -> usize {
-    ids.iter().max().map_or(0, |&id| id as usize + 1)
-}
-
 fn table_capacity(count: usize, arena_capacity: usize) -> usize {
     let min_cap = count.max(1).div_ceil(PAGE_TABLE_STEP) * PAGE_TABLE_STEP;
     min_cap.min(arena_capacity.max(count.max(1)))
@@ -176,4 +185,9 @@ fn page_table(ids: &[u32], capacity: usize) -> Result<Array> {
         (0..capacity).map(u32::try_from).collect::<std::result::Result<Vec<_>, _>>()?;
     values[..ids.len()].copy_from_slice(ids);
     Array::from_u32(&values, &[i32::try_from(capacity)?])
+}
+
+/// Whether `page_ids` name consecutive physical pages.
+pub(super) fn single_run(page_ids: &[u32]) -> bool {
+    page_ids.windows(2).all(|pair| pair[0].checked_add(1) == Some(pair[1]))
 }

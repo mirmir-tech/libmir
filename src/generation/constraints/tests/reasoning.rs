@@ -1,5 +1,5 @@
 use llguidance::{Matcher, api::TopLevelGrammar};
-use models::chat::ToolCallPrefix;
+use models::chat::{ToolCallPrefix, ToolSyntax};
 use runtime::backend::SamplingLogits;
 use serde_json::json;
 
@@ -14,7 +14,10 @@ fn constraint() -> TestResult<OutputConstraint> {
         "properties":{"verdict":{"enum":["supported","contradicted"]}}});
     let grammar = grammar::with_prefix(
         &grammar::compile(&schema, None)?,
-        &ToolCallPrefix::XmlFunction("verify".into()),
+        &ToolCallPrefix {
+            syntax: ToolSyntax::Xml,
+            name: "verify".into(),
+        },
     )?;
     Ok(OutputConstraint {
         matcher: Matcher::new(factory.create_parser(TopLevelGrammar::from_lark(grammar))),

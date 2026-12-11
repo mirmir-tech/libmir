@@ -59,7 +59,8 @@ pub use embedding::{AffineQuantizedEmbedding, Bf16Embedding};
 use gated_delta::workspace::CudaGatedDeltaWorkspace;
 pub use gated_delta::{
     AffineGatedDeltaLayerConfig, AffineGatedDeltaLayerWeights, CudaAffineGatedDeltaExecution,
-    CudaAffineGatedDeltaLayer, CudaGatedDeltaState, GatedDeltaInputs, GatedDeltaStateConfig,
+    CudaAffineGatedDeltaLayer, CudaGatedDeltaState, CudaKimiDeltaExecution, CudaKimiDeltaLayer,
+    GatedDeltaInputs, GatedDeltaStateConfig, KimiDeltaLayerConfig, KimiDeltaLayerWeights,
 };
 pub use gated_full_attention::{
     AffineGatedFullAttentionConfig, AffineGatedFullAttentionMoeLayerConfig,
@@ -161,6 +162,18 @@ struct CudaRuntime {
     gated_attention_scratch: scratch_pool::ScratchPool<
         gated_full_attention::GatedAttentionScratchKey,
         gated_full_attention::GatedAttentionScratch,
+    >,
+    kimi_delta_scratch:
+        scratch_pool::ScratchPool<gated_delta::KimiDeltaScratchKey, gated_delta::KimiDeltaScratch>,
+    selected_dense_scratch:
+        scratch_pool::ScratchPool<linear::SelectedDenseScratchKey, linear::SelectedDenseScratch>,
+    float8_expert_scratch:
+        scratch_pool::ScratchPool<linear::Float8ExpertScratchKey, linear::Float8ExpertScratch>,
+    direct_fp8_blockwise_scratch:
+        scratch_pool::ScratchPool<linear::BlockwiseScratchKey, linear::BlockwiseScratch>,
+    shared_moe_scratch: scratch_pool::ScratchPool<
+        shared::moe::AffineSharedMoeScratchKey,
+        shared::moe::AffineSharedMoeScratch,
     >,
     gated_delta_batches: scratch_pool::ScratchPool<
         gated_delta::GatedDeltaBatchKey,

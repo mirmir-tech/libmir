@@ -73,7 +73,9 @@ impl DenseSwiGluModel {
         let output_projection = if decoder.tie_word_embeddings {
             OutputProjection::TiedEmbedding
         } else {
-            OutputProjection::Linear(BoundLinear::load(tensors, boundary.output, stream)?)
+            OutputProjection::Linear(BoundLinear::load_output_head(
+                tensors, boundary.output, stream,
+            )?)
         };
         let embedding_multiplier = decoder
             .embedding_multiplier

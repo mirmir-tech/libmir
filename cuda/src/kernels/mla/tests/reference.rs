@@ -2,10 +2,13 @@
 //! it: every head's keys and values are expanded from the latent and nothing
 //! is absorbed.
 
-use mircuda::bf16;
+use mircuda::{DeviceBuffer, bf16};
 use models::{layout::RotaryPairing, semantic::QueryTemperature};
 
-use super::{super::LatentAttentionSpec, fixture::Values};
+use super::{
+    super::{LatentAttentionSpec, LatentRotary},
+    fixture::Values,
+};
 
 pub(super) struct Model {
     pub spec: LatentAttentionSpec,
@@ -32,6 +35,15 @@ struct Expanded {
 }
 
 impl Model {
+    /// The kernels' rotation of the rope part, over the model's frequencies
+    /// on the device; none when the spec leaves the part unrotated.
+    pub fn rotary<'a>(&self, frequencies: &'a DeviceBuffer<f32>) -> Option<LatentRotary<'a>> {
+        self.spec.rotary_pairing.map(|_| LatentRotary {
+            inverse_frequencies: frequencies,
+            scale: self.rope_scale,
+        })
+    }
+
     /// `[heads · value]` output of every token of `sequence` attending
     /// causally to the tokens before it.
     pub fn attend(&self, sequence: &[Token]) -> Vec<Vec<f32>> {
@@ -112,8 +124,12 @@ impl Model {
     fn rotate(&self, input: &[f32], position: usize) -> Vec<f32> {
         let half = input.len() / 2;
         let mut output = input.to_vec();
+        // An unrotated rope part attends as projected.
+        let Some(pairing) = self.spec.rotary_pairing else {
+            return output;
+        };
         for (pair, frequency) in self.inverse_frequencies.iter().enumerate() {
-            let (first, second) = match self.spec.rotary_pairing {
+            let (first, second) = match pairing {
                 RotaryPairing::Interleaved => (2 * pair, 2 * pair + 1),
                 RotaryPairing::Halves => (pair, pair + half),
             };

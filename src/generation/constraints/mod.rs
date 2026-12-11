@@ -25,7 +25,7 @@ pub(super) fn validate_schema(schema: &serde_json::Value) -> Result<()> {
 
 pub(super) use flow::{advance_generation, normalize, sampling, transition_stop, validate_content};
 use llguidance::{Matcher, api::TopLevelGrammar};
-use models::{chat::ToolCallPrefix, generation::GenerationSettings};
+use models::{chat::ToolSyntax, generation::GenerationSettings};
 
 use super::{GenerationRequest, PreparedGeneration, ResponseFormat, ToolConstraints};
 use crate::{Model, Result};
@@ -120,23 +120,43 @@ impl OutputConstraint {
             }));
         }
         let (prefix, phase) = phase::Phase::prepare(model, request, prepared)?;
-        let ToolCallPrefix::XmlFunction(name) = &prefix;
         let tool = request
             .conversation
             .tools
             .iter()
-            .find(|tool| tool.function.name == *name)
+            .find(|tool| tool.function.name == prefix.name)
             .ok_or_else(|| invalid("named tool missing"))?;
-        let factory = model.descriptor().tool_parser_factory()?;
-        let tool_end = factory.tok_env().tok_trie().get_special_token("</tool_call>");
         let validator = jsonschema::validator_for(&tool.function.parameters)
             .map_err(|error| invalid(error.to_string()))?;
         let schema = validation::decoding_schema(tool.function.parameters.clone());
-        let grammar = grammar::compile(&schema, tool_end)?;
-        let grammar = if phase.is_reasoning() {
-            grammar::with_prefix(&grammar, &prefix)?
-        } else {
-            grammar
+        let factory = model.descriptor().tool_parser_factory()?;
+        let special = |token| factory.tok_env().tok_trie().get_special_token(token);
+        // The header is in the prompt unless the model may reason first.
+        let prefilled = prepared.tool_prefix().is_some();
+        let grammar = match prefix.syntax {
+            ToolSyntax::Xml => {
+                let grammar = grammar::compile(&schema, special(ToolSyntax::Xml.close()))?;
+                if prefilled {
+                    grammar
+                } else {
+                    grammar::with_prefix(&grammar, &prefix)?
+                }
+            },
+            ToolSyntax::Gemma => {
+                let token = |text| {
+                    special(text).ok_or_else(|| invalid(format!("{text} is not an atomic token")))
+                };
+                let tokens = grammar::gemma::Tokens {
+                    open: if prefilled {
+                        None
+                    } else {
+                        Some(token(ToolSyntax::Gemma.open())?)
+                    },
+                    close: token(ToolSyntax::Gemma.close())?,
+                    quote: token(ToolSyntax::GEMMA_QUOTE)?,
+                };
+                grammar::gemma::compile(&schema, &prefix.name, &tokens)?
+            },
         };
         let matcher = matcher(model, grammar)?;
         Ok(Some(Self {

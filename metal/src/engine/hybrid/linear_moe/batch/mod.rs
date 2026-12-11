@@ -191,6 +191,11 @@ impl HybridLinearMoeLayer {
                     Attention::Linear(layer) => {
                         layer.forward(&input, cache.gated_delta_state(self.index)?, stream)
                     },
+                    // Kimi Delta Attention runs row by row: a packed form is to
+                    // come.
+                    Attention::KimiDelta(layer) => {
+                        layer.forward(&input, cache.gated_delta_state(self.index)?, stream)
+                    },
                     Attention::Full(layer) if native_paged_batch => layer.forward_with_mode(
                         &input,
                         cache.full_attention_cache(self.index)?,

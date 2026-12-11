@@ -46,6 +46,7 @@ fn layer(stream: &Stream) -> Result<GatedDeltaLayer> {
             key_head_dim: 64,
             value_head_dim: 64,
             output: models::semantic::AttentionOutputSpec::Gated,
+            kind: models::semantic::LinearAttentionKindSpec::GatedDelta,
         },
         LinearAttentionLayout::Checkpoint,
         1.0e-6,

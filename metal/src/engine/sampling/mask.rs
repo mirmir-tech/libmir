@@ -20,6 +20,12 @@ pub enum MaskedSampling {
 }
 
 impl Array {
+    /// The additive bias rejecting every token outside `allowed` among
+    /// `vocab` logits: zero where allowed, negative infinity elsewhere.
+    pub fn token_mask_bias(allowed: TokenAllowlist<'_>, vocab: usize) -> Result<Self> {
+        Self::from_f32(&additive_mask(allowed, vocab)?, &[i32::try_from(vocab)?])
+    }
+
     /// Selects one token after rejecting every token outside `allowed`.
     /// Logit padding beyond the allowlist vocabulary is always rejected.
     pub fn masked_token_u32(
@@ -89,7 +95,7 @@ fn invalid(message: &str) -> super::super::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Array, MaskedSampling, Result, Stream, TokenAllowlist, additive_mask};
 
     #[test]
     fn expands_bits_and_rejects_padding() -> Result<()> {

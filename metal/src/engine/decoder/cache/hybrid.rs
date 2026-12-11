@@ -75,12 +75,13 @@ pub(super) fn reserve(layers: &mut [HybridLinearLayerCache], tokens: usize) -> R
 pub(super) fn bind_blocks(
     layers: &mut [HybridLinearLayerCache],
     blocks: &[runtime::kv::BlockId],
+    generations: &[u64],
     token_len: Option<usize>,
     stream: &Stream,
 ) -> Result<()> {
     for layer in layers {
         if let HybridLinearLayerCache::Full(cache) = layer {
-            cache.bind_blocks(blocks, token_len, stream)?;
+            cache.bind_blocks_with_generations(blocks, generations, token_len, stream)?;
         }
     }
     Ok(())

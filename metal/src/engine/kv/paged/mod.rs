@@ -30,6 +30,7 @@ pub(super) struct PagedStore {
     /// a standalone engine test runs without a `runtime::kv::BlockTable`, in
     /// which case sequential indices `0, 1, 2, ...` are used up to `capacity`.
     bound_blocks: Option<Vec<u32>>,
+    bound_generations: Vec<u64>,
     attention_scratch: Arc<PagedAttentionScratch>,
     page_write: Option<Box<PreparedPageWrite>>,
     quantized_page_write: Option<Box<PreparedQuantizedPageWrite>>,
@@ -64,6 +65,7 @@ impl PagedStore {
             page_size,
             capacity,
             bound_blocks: None,
+            bound_generations: Vec::new(),
             attention_scratch: Arc::new(PagedAttentionScratch::default()),
             page_write: None,
             quantized_page_write: None,
@@ -89,9 +91,15 @@ impl PagedStore {
         token_pos / self.page_size < blocks
     }
 
-    /// Binds runtime-allocated `BlockId`s to this layer's paged store,
-    /// validating that every block falls within `0..capacity`.
-    pub(super) fn bind_blocks(&mut self, blocks: &[BlockId], stream: &Stream) -> Result<()> {
+    /// Binds runtime-allocated `BlockId`s and their allocation generations to
+    /// this layer's paged store, validating that every block falls within
+    /// `0..capacity`.
+    pub(super) fn bind_blocks_with_generations(
+        &mut self,
+        blocks: &[BlockId],
+        generations: &[u64],
+        stream: &Stream,
+    ) -> Result<()> {
         let mut ids = Vec::with_capacity(blocks.len());
         for &block in blocks {
             if usize::try_from(block.0)? >= self.capacity {
@@ -107,6 +115,8 @@ impl PagedStore {
             allocation::sync_page_table(storage, &ids, self.capacity, stream)?;
         }
         self.bound_blocks = Some(ids);
+        self.bound_generations.clear();
+        self.bound_generations.extend_from_slice(generations);
         Ok(())
     }
 
@@ -156,7 +166,7 @@ impl PagedStore {
                     input_dtype: storage.input_dtype,
                     arena: Arc::clone(&storage.arena),
                     table: Array::from_native(storage.table.native().clone())?,
-                    contiguous: single_run(&page_ids),
+                    contiguous: allocation::single_run(&page_ids),
                     page_ids,
                     table_capacity: storage.table_capacity,
                 })
@@ -169,6 +179,7 @@ impl PagedStore {
             page_size: self.page_size,
             capacity: self.capacity,
             bound_blocks,
+            bound_generations: Vec::new(),
             attention_scratch: Arc::new(PagedAttentionScratch::default()),
             page_write: None,
             quantized_page_write: None,
@@ -236,9 +247,4 @@ fn lock(arena: &Arc<Mutex<Arena>>) -> Result<MutexGuard<'_, Arena>> {
     arena
         .lock()
         .map_or_else(|_| Err(Error::InvalidModel("paged arena lock was poisoned".into())), Ok)
-}
-
-/// Whether `page_ids` name consecutive physical pages.
-fn single_run(page_ids: &[u32]) -> bool {
-    page_ids.windows(2).all(|pair| pair[0].checked_add(1) == Some(pair[1]))
 }

@@ -35,6 +35,7 @@ fn state_only_prefill_preserves_batched_logits_continuation_and_prefixes() -> Re
                                 cache_checkpoints: vec![32],
                                 block_table: BlockTable::with_block_size(16),
                                 block_moves: Vec::new(),
+                                freed_blocks: Vec::new(),
                                 cached_tokens: 0,
                                 generation_tokens: None,
                                 sampling_logits: SamplingLogits::Full,

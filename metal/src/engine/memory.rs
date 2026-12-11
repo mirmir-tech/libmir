@@ -1,3 +1,5 @@
+use mirtal::memory;
+
 use super::Result;
 
 #[derive(Debug, Clone, Copy)]
@@ -10,11 +12,11 @@ pub struct MemoryStats {
 }
 
 pub fn configure_recommended_wired_limit() -> Result<bool> {
-    Ok(mirtal::memory::configure_recommended_wired_limit()?)
+    Ok(memory::configure_recommended_wired_limit()?)
 }
 
 pub fn memory_stats() -> Result<MemoryStats> {
-    let stats = mirtal::memory::stats()?;
+    let stats = memory::stats()?;
     Ok(MemoryStats {
         active: stats.active,
         cached: stats.cached,

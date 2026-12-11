@@ -121,9 +121,10 @@ impl CudaExecutionPlanner {
             && request.input_features.is_multiple_of(2);
         let tuned_vector = sm12 && tuned_decode_attention_vector(request);
         let vector = sm12
-            && request.phase == ExecutionPhase::Decode
-            && request.tokens == 1
-            && (output_head || tuned_vector || experimental);
+            && ((request.phase == ExecutionPhase::Decode
+                && request.tokens == 1
+                && (output_head || tuned_vector || experimental))
+                || few_row_vector(request));
         let plan = DensePlan {
             execution: if fp8_int4 {
                 DenseExecution::Fp8Int4Vector
@@ -171,6 +172,17 @@ impl CudaExecutionPlanner {
         );
         Ok(plan)
     }
+}
+
+/// A few rows, such as one decode step of a few sequences, read each BF16
+/// weight row once for all of them. On GB10 the tensor-core GEMM took twice
+/// one row's vector time at two rows, while the vector kernel keeps that time
+/// up to 12 rows and adds 10% at 16 (Kimi Linear's projections and output
+/// head). Batched decode often plans as prefill, so the phase does not matter.
+pub(in crate::backend) const fn few_row_vector(request: DensePlanRequest) -> bool {
+    request.tokens > 1
+        && request.tokens <= mircuda::DENSE_VECTOR_MAX_TOKENS
+        && request.input_features.is_multiple_of(8)
 }
 
 const fn tuned_decode_attention_vector(request: DensePlanRequest) -> bool {

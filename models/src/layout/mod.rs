@@ -14,9 +14,9 @@ pub use decoder::{
     AttentionLayerType, AttentionOutput, DecoderConfig, HybridBlockKind, HybridBlockPattern,
     HybridFeedForward, HybridLayer, HybridLayerBlock, LINEAR_ATTENTION_LAYOUT,
     LINEAR_ATTENTION_LAYOUT_LLAMA_CPP, LatentAttentionConfig, LatentDecoderConfig,
-    LatentRoutedConfig, LinearAttentionConfig, LinearAttentionLayout, Mamba2Config,
-    PredictionModules, QUERY_KEY_ROWS, QUERY_KEY_ROWS_INTERLEAVED, RopeFactors, RopeScaling,
-    RotaryEmbeddingLayout, RotaryPairing, RoutedExpertsConfig, STATE_SPACE_LAYOUT,
+    LatentRoutedConfig, LinearAttentionConfig, LinearAttentionKind, LinearAttentionLayout,
+    Mamba2Config, PredictionModules, QUERY_KEY_ROWS, QUERY_KEY_ROWS_INTERLEAVED, RopeFactors,
+    RopeScaling, RotaryEmbeddingLayout, RotaryPairing, RoutedExpertsConfig, STATE_SPACE_LAYOUT,
     STATE_SPACE_LAYOUT_LLAMA_CPP, StateSpaceHybridConfig, StateSpaceLayout, StateSpaceStateDType,
     TimeStepBound, TimeStepLimit,
 };

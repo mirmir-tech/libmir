@@ -5,8 +5,8 @@ use mircuda::{DeviceBuffer, ScaledFp8Scale, ScaledFp8Tile, Stream, bf16};
 mod admission;
 mod norm_gate;
 
-pub(super) use admission::tensor_core_admitted;
-use admission::{bias, cublaslt_admitted};
+use admission::cublaslt_admitted;
+pub(super) use admission::{bias, tensor_core_admitted};
 
 use super::{
     CudaBackend, CudaTensor, DirectE5M2WeightOnlyTensorCoreLinear, DirectFp8Activation,

@@ -6,11 +6,11 @@ use super::{
     AffineSharedExpertMoeConfig, AffineSharedExpertMoeWeights,
     gate_up::{SharedGateUp, prepare_shared_gate_up},
     routed::SharedRoutedExecution,
-    scratch::AffineSharedMoeScratch,
+    scratch::{AffineSharedMoeScratch, AffineSharedMoeScratchKey},
 };
 use crate::{
     CudaBackend, DenseRole, Error, ExecutionPhase, Result,
-    backend::linear::CheckpointProjection,
+    backend::{linear::CheckpointProjection, scratch_pool::SharedScratch},
     kernels::{ElementwiseBf16, ShiftedRmsNorm, SigmoidMultiplyBf16},
 };
 
@@ -27,7 +27,7 @@ pub struct CudaAffineSharedExpertMoeExecution {
     output_add: ElementwiseBf16,
     sigmoid_multiply: SigmoidMultiplyBf16,
     weights: AffineSharedExpertMoeWeights,
-    scratch: AffineSharedMoeScratch,
+    scratch: SharedScratch<AffineSharedMoeScratch>,
     parallel: Option<ParallelSharedExpert>,
 }
 
@@ -102,7 +102,13 @@ impl CudaAffineSharedExpertMoeExecution {
                 config.hidden_size,
             )?,
             weights: weights.clone(),
-            scratch: AffineSharedMoeScratch::new(backend, config, tokens)?,
+            scratch: {
+                let key = AffineSharedMoeScratchKey::new(config, tokens);
+                backend
+                    .inner
+                    .shared_moe_scratch
+                    .acquire(key, || AffineSharedMoeScratch::new(backend, key))?
+            },
             parallel,
         })
     }
@@ -113,6 +119,9 @@ impl CudaAffineSharedExpertMoeExecution {
         output: &mut DeviceBuffer<bf16>,
     ) -> Result<()> {
         self.validate(input, output)?;
+        let handle = self.scratch.clone_handle();
+        let mut guard = handle.lock()?;
+        let scratch = &mut *guard;
         let staged = if self.parallel.is_some() {
             self.routed.prepare_parallel(&self.backend, input)?
         } else {
@@ -122,26 +131,31 @@ impl CudaAffineSharedExpertMoeExecution {
             parallel.input_ready.record(&self.backend.inner.stream)?;
             parallel.stream.wait(&parallel.input_ready)?;
         } else {
-            self.routed.execute(&self.backend, &self.weights, input, &mut self.scratch)?;
+            self.routed.execute(&self.backend, &self.weights, input, scratch)?;
         }
-        self.shared(input)?;
+        self.shared(input, scratch)?;
         if let Some(parallel) = &self.parallel {
-            parallel.output_ready.record(&parallel.stream)?;
-            if staged {
-                self.routed.execute_parallel_prepared(&self.weights, input, &mut self.scratch)?;
-            } else {
-                self.routed.execute(&self.backend, &self.weights, input, &mut self.scratch)?;
-            }
+            let routed = match parallel.output_ready.record(&parallel.stream) {
+                Ok(()) if staged => {
+                    self.routed.execute_parallel_prepared(&self.weights, input, scratch)
+                },
+                Ok(()) => self.routed.execute(&self.backend, &self.weights, input, scratch),
+                Err(error) => Err(error.into()),
+            };
+            // Wait for `parallel.stream` before releasing the shared scratch
+            // lock, even when `routed` failed, so the next layer cannot race.
+            let waited = self.backend.inner.stream.wait(&parallel.output_ready);
+            routed?;
+            waited?;
         }
-        if let Some(parallel) = &self.parallel {
-            self.backend.inner.stream.wait(&parallel.output_ready)?;
-        }
-        self.output_add.add(
+        let added = self.output_add.add(
             &self.backend.inner.stream,
-            &self.scratch.routed_output,
-            &self.scratch.gated_shared_output,
+            &scratch.routed_output,
+            &scratch.gated_shared_output,
             output,
-        )
+        );
+        drop(guard);
+        added
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -170,8 +184,11 @@ impl CudaAffineSharedExpertMoeExecution {
             self.execute(normalized, moe_output)?;
             return residual_add.add(&self.backend.inner.stream, residual, moe_output, output);
         };
+        let handle = self.scratch.clone_handle();
+        let mut guard = handle.lock()?;
+        let scratch = &mut *guard;
         {
-            let prequant = self.scratch.nvfp4_input.as_mut().ok_or(Error::InvalidExecutionPlan(
+            let prequant = scratch.nvfp4_input.as_mut().ok_or(Error::InvalidExecutionPlan(
                 "NVFP4 prequantized input scratch is unavailable",
             ))?;
             norm.execute_residual_nvfp4(
@@ -186,20 +203,22 @@ impl CudaAffineSharedExpertMoeExecution {
                 &mut prequant.scales,
             )?;
         }
-        self.shared(normalized)?;
-        let prequant = self.scratch.nvfp4_input.as_ref().ok_or(Error::InvalidExecutionPlan(
+        self.shared(normalized, scratch)?;
+        let prequant = scratch.nvfp4_input.as_ref().ok_or(Error::InvalidExecutionPlan(
             "NVFP4 prequantized input scratch is unavailable",
         ))?;
-        self.routed.execute_nvfp4_prequantized_residual_shared(
+        let combined = self.routed.execute_nvfp4_prequantized_residual_shared(
             &self.backend,
             &self.weights,
             normalized,
             &prequant.packed,
             &prequant.scales,
             residual,
-            &self.scratch.gated_shared_output,
+            &scratch.gated_shared_output,
             output,
-        )
+        );
+        drop(guard);
+        combined
     }
 
     fn validate(&self, input: &DeviceBuffer<bf16>, output: &DeviceBuffer<bf16>) -> Result<()> {

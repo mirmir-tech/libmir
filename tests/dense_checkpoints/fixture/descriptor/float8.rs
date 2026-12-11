@@ -59,10 +59,7 @@ fn validate_storage(descriptor: &ModelDescriptor, reference: &Reference) -> Test
                 )?;
                 require(
                     matches!(format.scale_mode, Float8ScaleMode::None)
-                        || matches!(
-                            format.scale_mode,
-                            Float8ScaleMode::Multiplier | Float8ScaleMode::InverseMultiplier
-                        ),
+                        || format.scale_mode == Float8ScaleMode::Multiplier,
                     "checkpoint FP8 scale mode is unsupported",
                 )?;
                 require(

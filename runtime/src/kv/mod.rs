@@ -7,7 +7,7 @@ mod storage;
 mod table;
 mod write;
 
-pub use block::{BlockHash, BlockId, KvBlock};
+pub use block::{BlockHash, BlockId, FreedBlock, KvBlock};
 pub use cache::{
     BlockAllocation, BlockMove, CacheConfig, CacheStats, KvCache, KvResidency,
     PREFIX_CHECKPOINT_PAGE_DIVISOR,

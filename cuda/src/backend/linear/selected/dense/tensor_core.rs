@@ -3,7 +3,7 @@ use mircuda::{DeviceBuffer, Stream, VariableGroupedBf16Plan, VariableGroupedBf16
 use super::super::super::CudaBackend;
 use crate::{
     Result,
-    kernels::{SelectedDenseDispatch, SelectedDenseMoe, SelectedDenseReduceLaunch},
+    kernels::{SelectedDenseDispatch, SelectedDenseMoe},
 };
 
 #[derive(Debug)]
@@ -49,27 +49,25 @@ impl TensorCoreScratch {
         operation: &SelectedDenseMoe,
         stream: &Stream,
         input: &DeviceBuffer<bf16>,
-        selected: &DeviceBuffer<u32>,
         routing: &DeviceBuffer<bf16>,
         gate_up_weight: &DeviceBuffer<bf16>,
         gate_up_bias: &DeviceBuffer<bf16>,
         down_weight: &DeviceBuffer<bf16>,
         down_bias: &DeviceBuffer<bf16>,
         intermediate: &mut DeviceBuffer<bf16>,
-        partial: &mut DeviceBuffer<f32>,
         output: &mut DeviceBuffer<bf16>,
         dispatch: &SelectedDenseDispatch<'_>,
     ) -> Result<()> {
         let spec = operation.spec();
         operation.compact_expert_input(stream, input, dispatch, &mut self.compact_hidden)?;
-        operation.fill_expert_bias(
-            stream,
-            dispatch,
-            gate_up_bias,
-            &mut self.fused,
-            product(spec.output_features, 2)?,
-            spec.gate_bias || spec.up_bias,
-        )?;
+        // Products start from their expert biases, or from nothing: without
+        // biases the product ignores the stale output rows.
+        let gate_up_biased = spec.gate_bias || spec.up_bias;
+        if gate_up_biased {
+            let width = product(spec.output_features, 2)?;
+            operation
+                .fill_expert_bias(stream, dispatch, gate_up_bias, &mut self.fused, width, true)?;
+        }
         self.gate_up.execute(
             stream,
             &self.compact_hidden,
@@ -77,17 +75,24 @@ impl TensorCoreScratch {
             &*dispatch.counts,
             &*dispatch.offsets,
             &mut self.fused,
-            1.0,
+            if gate_up_biased {
+                1.0
+            } else {
+                0.0
+            },
         )?;
         operation.activate_compact(stream, &self.fused, intermediate)?;
-        operation.fill_expert_bias(
-            stream,
-            dispatch,
-            down_bias,
-            &mut self.compact_hidden,
-            spec.input_features,
-            spec.down_bias,
-        )?;
+        if spec.down_bias {
+            let width = spec.input_features;
+            operation.fill_expert_bias(
+                stream,
+                dispatch,
+                down_bias,
+                &mut self.compact_hidden,
+                width,
+                true,
+            )?;
+        }
         self.down.execute(
             stream,
             intermediate,
@@ -95,27 +100,19 @@ impl TensorCoreScratch {
             &*dispatch.counts,
             &*dispatch.offsets,
             &mut self.compact_hidden,
-            1.0,
-        )?;
-        operation.route_compact(
-            stream,
-            &self.compact_hidden,
-            dispatch,
-            &mut SelectedDenseReduceLaunch {
-                input: intermediate,
-                selected,
-                routing,
-                weight: down_weight,
-                bias: down_bias,
-                partial,
-                output,
+            if spec.down_bias {
+                1.0
+            } else {
+                0.0
             },
-        )
+        )?;
+        operation.route_compact(stream, &self.compact_hidden, dispatch, routing, output)
     }
 }
 
-fn product(left: usize, right: usize) -> Result<usize> {
+/// A checked size of selected-expert scratch.
+pub(super) fn product(left: usize, right: usize) -> Result<usize> {
     left.checked_mul(right).ok_or(crate::Error::InvalidDecoderKernel(
-        "dense grouped tensor-core scratch size overflow",
+        "dense selected-expert scratch size overflow",
     ))
 }

@@ -19,8 +19,11 @@ use crate::{
     kernels::{DenseCast, GgmlBlocks},
 };
 
+mod cache;
 mod metadata;
 mod pending;
+
+pub use cache::{release_file_cache, release_files_cache};
 
 const DEFAULT_STAGING_LIMIT: usize = 512 * 1024 * 1024;
 
@@ -206,19 +209,3 @@ impl TensorUploadBatch {
         Ok(staging)
     }
 }
-
-#[cfg(target_os = "linux")]
-fn release_file_cache(file: &File, offset: u64, length: usize) {
-    let length = u64::try_from(length).unwrap_or(u64::MAX);
-    if let Err(error) = rustix::fs::fadvise(
-        file,
-        offset,
-        std::num::NonZeroU64::new(length),
-        rustix::fs::Advice::DontNeed,
-    ) {
-        tracing::debug!(%error, offset, length, "could not release checkpoint file cache");
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn release_file_cache(_file: &File, _offset: u64, _length: usize) {}

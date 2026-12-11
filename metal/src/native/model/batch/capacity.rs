@@ -14,6 +14,7 @@ impl LoadedModel {
         self.decode_with_blocks(session, token, &[], sampling)
     }
 
+    #[cfg(test)]
     pub fn decode_with_blocks(
         &mut self,
         session: uuid::Uuid,
@@ -21,8 +22,20 @@ impl LoadedModel {
         blocks: &[BlockId],
         sampling: runtime::backend::SamplingLogits,
     ) -> Result<NativeOutput> {
+        self.decode_with_block_generations(session, token, blocks, &[], sampling)
+    }
+
+    pub fn decode_with_block_generations(
+        &mut self,
+        session: uuid::Uuid,
+        token: u32,
+        blocks: &[BlockId],
+        generations: &[u64],
+        sampling: runtime::backend::SamplingLogits,
+    ) -> Result<NativeOutput> {
         let mut input = DecodeInput::single(session, token, sampling);
         input.blocks = blocks.to_vec();
+        input.block_generations = generations.to_vec();
         let inputs = [input];
         self.release_settled_prefill_reserve()?;
         self.validate_decode_inputs(&inputs)?;
@@ -42,9 +55,14 @@ impl LoadedModel {
                 model: model_id.clone(),
                 session: input.session,
             })?;
-            state.cache.bind_blocks(&input.blocks, None, stream)?;
+            state.cache.bind_blocks_with_generations(
+                &input.blocks,
+                &input.block_generations,
+                None,
+                stream,
+            )?;
             if let Some(speculation) = state.speculation.as_mut() {
-                speculation.bind_blocks(&input.blocks, stream)?;
+                speculation.bind_blocks(&input.blocks, &input.block_generations, stream)?;
             }
         }
         Ok(())

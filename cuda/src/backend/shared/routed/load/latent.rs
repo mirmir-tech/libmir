@@ -1,11 +1,11 @@
-//! Multi-head latent attention stacks: every
-//! layer is latent attention followed by a dense or shared-routed
-//! feed-forward.
+//! Multi-head latent attention stacks: every layer is latent attention, or
+//! Kimi Delta Attention between latent layers (Kimi Linear), followed by a
+//! dense or shared-routed feed-forward.
 
 use architecture::cuda::CudaLayer;
 use models::{
     layout::DecoderConfig,
-    semantic::SemanticModelSpec,
+    semantic::{MixerSpec, SemanticModelSpec},
     weights::{TensorCatalog, WeightBindingPlan},
 };
 use runtime::kv::CacheConfig;
@@ -28,6 +28,15 @@ pub(in super::super) fn layers(
         .iter()
         .zip(plan)
         .map(|(spec, lowered)| {
+            if let MixerSpec::LinearAttention(linear) = &spec.mixer {
+                return super::kimi::layer(
+                    backend,
+                    decoder,
+                    (tensors, catalog),
+                    (spec, lowered, linear),
+                    bindings.mixed_decoder_layer(spec.index)?,
+                );
+            }
             CudaLatentAttentionLayer::load(
                 backend,
                 decoder,

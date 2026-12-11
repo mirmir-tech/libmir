@@ -1,4 +1,4 @@
-use super::{KvCache, KvResidency};
+use super::KvCache;
 use crate::error::{Result, RuntimeError};
 
 impl KvCache {
@@ -32,7 +32,8 @@ impl KvCache {
         }
     }
 
-    /// Under [`KvResidency::OnDemand`], evicts the oldest unshared cached
+    /// Where storage follows the blocks written
+    /// ([`super::KvResidency::on_demand`]), evicts the oldest unshared cached
     /// prefixes until `count` consecutive blocks are free below the resident
     /// ones, while those prefixes hold more blocks than live requests:
     /// storage then grows for live requests and keeps cached prefixes as
@@ -42,7 +43,7 @@ impl KvCache {
     /// tokens and ten requests). A prefix's blocks were taken in a run, so
     /// evicting the oldest frees runs.
     pub(super) fn reuse_resident_blocks(&mut self, count: usize) -> Result<()> {
-        if self.residency != KvResidency::OnDemand {
+        if !self.residency.on_demand() {
             return Ok(());
         }
         let Ok(run) = u32::try_from(count) else {

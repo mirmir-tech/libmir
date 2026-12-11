@@ -3,6 +3,7 @@ use foundation::model::ModelId;
 use super::*;
 use crate::kv::{KvCacheDType, KvQuantMode};
 
+mod freed;
 mod residency;
 
 fn model(name: &str) -> ModelId {

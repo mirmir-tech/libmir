@@ -9,7 +9,8 @@ use super::{
     super::{
         LatentAttention, LatentAttentionInputs, LatentAttentionLayer, LatentAttentionSpec,
         LatentAttentionWorkspace, LatentCacheView, LatentExpandedMetadata, LatentExpandedRow,
-        LatentExpandedRows, LatentExpansion, LatentExpansionBuffers, LatentUpLayout,
+        LatentExpandedRows, LatentExpansion, LatentExpansionBuffers, LatentSegment,
+        LatentSegmentPlans, LatentSegmentedLaunch, LatentUpLayout, latent_segments,
     },
     Scenario,
     fixture::Runtime,
@@ -21,6 +22,7 @@ use crate::Result;
 pub(super) struct Expansion {
     plans: LatentExpansion,
     buffers: LatentExpansionBuffers,
+    segments: LatentSegmentPlans,
 }
 
 impl Expansion {
@@ -28,11 +30,14 @@ impl Expansion {
         runtime: &Runtime,
         spec: LatentAttentionSpec,
         layout: LatentUpLayout,
+        capacity: usize,
     ) -> Result<Self> {
-        let plans = LatentExpansion::new(&runtime.context, &runtime.stream, spec, layout, 512)?
+        let native = (&runtime.context, &runtime.compiler);
+        let plans = LatentExpansion::new(native, &runtime.stream, spec, layout, capacity)?
             .ok_or(crate::Error::InvalidPagedKv("test geometry has no expansion"))?;
         let buffers = plans.buffers(&runtime.pool, &runtime.stream, (spec.max_queries, 4))?;
-        Ok(Self { plans, buffers })
+        let segments = LatentSegmentPlans::compile(&runtime.compiler, spec)?;
+        Ok(Self { plans, buffers, segments })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -64,6 +69,44 @@ impl Expansion {
         }
         let [query_starts, contexts, context_starts] =
             [runtime.copy(&host[0])?, runtime.copy(&host[1])?, runtime.copy(&host[2])?];
+        if let [row] = rows.as_slice()
+            && !self.plans.admits(&self.buffers, &rows)
+        {
+            return attention.execute_expanded_windows(
+                &runtime.stream,
+                &mut self.plans,
+                layer,
+                cache,
+                inputs,
+                *row,
+                (workspace, &mut self.buffers),
+                output,
+            );
+        }
+        if !self.plans.admits(&self.buffers, &rows) {
+            let block_size = attention.spec().block_size;
+            let segments = latent_segments(&rows, |row| {
+                row.tokens > 1 && self.plans.windows(row, block_size).is_some()
+            })
+            .ok_or(crate::Error::InvalidPagedKv("test launch has no windowed row"))?;
+            assert!(segments.iter().any(|s| matches!(s, LatentSegment::Absorbed { .. })));
+            return LatentSegmentedLaunch {
+                context: &runtime.context,
+                stream: &runtime.stream,
+                attention,
+                layer,
+                rows: &rows,
+                inputs,
+            }
+            .execute(
+                &segments,
+                &mut self.segments,
+                &mut self.plans,
+                cache,
+                (workspace, &mut self.buffers),
+                output,
+            );
+        }
         let sequences = match rows.as_slice() {
             [row] => LatentExpandedRows::One(*row),
             rows => LatentExpandedRows::Packed {
@@ -111,7 +154,7 @@ fn expanded_prefill_matches_expanded_attention() -> Result<()> {
         let geometry = LatentAttentionSpec {
             latent_rank: 256,
             nope_dim: 64,
-            ..spec(heads, RotaryPairing::Interleaved, 257, 1)
+            ..spec(heads, Some(RotaryPairing::Interleaved), 257, 1)
         };
         run(&Scenario {
             spec: geometry,
@@ -120,7 +163,7 @@ fn expanded_prefill_matches_expanded_attention() -> Result<()> {
             rope_scale: 0.9,
             temperature,
             layout,
-            expanded: true,
+            expansion: Some(512),
         })?;
     }
     Ok(())
@@ -136,7 +179,7 @@ fn packed_expanded_prefill_matches_expanded_attention() -> Result<()> {
             LatentAttentionSpec {
                 latent_rank: 256,
                 nope_dim: 64,
-                ..spec(10, RotaryPairing::Interleaved, 290, 1)
+                ..spec(10, Some(RotaryPairing::Interleaved), 290, 1)
             },
             LatentUpLayout::Fused,
         ),
@@ -144,7 +187,7 @@ fn packed_expanded_prefill_matches_expanded_attention() -> Result<()> {
             LatentAttentionSpec {
                 latent_rank: 256,
                 nope_dim: 128,
-                ..spec(16, RotaryPairing::Interleaved, 290, 1)
+                ..spec(16, Some(RotaryPairing::Interleaved), 290, 1)
             },
             LatentUpLayout::Split,
         ),
@@ -160,7 +203,7 @@ fn packed_expanded_prefill_matches_expanded_attention() -> Result<()> {
             rope_scale: 0.9,
             temperature: None,
             layout,
-            expanded: true,
+            expansion: Some(512),
         })?;
     }
     Ok(())

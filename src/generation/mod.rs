@@ -8,20 +8,24 @@ use crate::{CancellationToken, Model, ProgressEvent, Result};
 mod constraints;
 mod cycle;
 mod input;
+mod minimum;
 mod output;
 mod request;
 mod sampling;
 mod speculation;
+mod step;
 mod telemetry;
 mod tools;
 
 use cycle::CycleRecovery;
 use input::PreparedGeneration;
+use minimum::MinimumTokens;
 pub use output::GenerationOutput;
 use output::{append_delta, finalize_output, finish_metrics, should_stop};
 pub use request::{GenerationRequest, ReasoningCyclePolicy, ResponseFormat, ToolConstraints};
 use sampling::{choose_prefill, request_sampling, sampler_config};
 use speculation::draft_bounds;
+use step::Step;
 use telemetry::record_publish;
 
 impl Model {
@@ -93,11 +97,14 @@ impl Model {
         let mut session = self.session();
         let mut constraints =
             constraints::OutputConstraint::prepare(self, request, &prepared, settings)?;
+        let minimum = MinimumTokens::new(settings.min_tokens, &stop_token_ids, vocab_size);
         let sampling = request_sampling(self, settings, vocab_size, &mut sampler);
         let sampling = constraints::sampling(&mut constraints, sampling)?;
         let harmony_exit = reasoning_exit(request, descriptor, constraints.as_ref())?;
+        // Recovery follows the request's own policy, not the minimum's mask.
         let mut cycle =
             CycleRecovery::new(settings, request.seed, vocab_size, &sampling, harmony_exit)?;
+        let sampling = minimum.sampling(sampling, 0);
         metrics.record_setup_stages(output_setup, sampler_setup, session_started.elapsed());
         let prefill = prepared.prefill(
             &mut session,
@@ -110,7 +117,13 @@ impl Model {
         let first_started = Instant::now();
         let mut published = false;
         let mut history = sampling.requires_history().then(|| prepared.token_ids().to_vec());
-        let mut next = choose_prefill(&prefill, history.as_deref(), &mut sampler, &mut metrics)?;
+        let mut next = choose_prefill(
+            &prefill,
+            history.as_deref(),
+            minimum.suppressed(0),
+            &mut sampler,
+            &mut metrics,
+        )?;
         let mut token_ids = Vec::with_capacity(settings.max_tokens);
         // Verified speculative drafts and the prediction after them, in order;
         // the backend has processed all but the last.
@@ -148,14 +161,21 @@ impl Model {
                 let sampling = request_sampling(self, settings, vocab_size, &mut sampler);
                 let sampling = cycle.sampling(sampling);
                 let sampling = constraints::sampling(&mut constraints, sampling)?;
-                let bounds = draft_bounds(
-                    constraints.as_mut(),
-                    &cycle,
-                    &sampling,
-                    &stop_token_ids,
-                    &drafts,
-                    settings.max_tokens - token_ids.len(),
-                )?;
+                let sampling = minimum.sampling(sampling, token_ids.len());
+                // Draft masks follow the grammar alone, so nothing runs ahead
+                // while the minimum holds the stop tokens back.
+                let bounds = if minimum.suppressed(token_ids.len()).is_empty() {
+                    draft_bounds(
+                        constraints.as_mut(),
+                        &cycle,
+                        &sampling,
+                        &stop_token_ids,
+                        &drafts,
+                        settings.max_tokens - token_ids.len(),
+                    )?
+                } else {
+                    None
+                };
                 Some((started, session.start_decode(next, sampling, bounds)?))
             };
             if token_ids.len() == 1 {
@@ -174,6 +194,7 @@ impl Model {
                     metrics: &mut metrics,
                     cycle: &mut cycle,
                     sampler: &mut sampler,
+                    suppressed: minimum.suppressed(token_ids.len()),
                 };
                 let (tokens, next_drafts) =
                     step.receive(&mut session, pending, history.as_deref())?;
@@ -193,32 +214,6 @@ impl Model {
         Ok(finalize_output(
             text, reasoning, tool_calls, token_ids, prompt_tokens, finish_reason, metrics,
         ))
-    }
-}
-
-/// The state a finished decode step updates.
-struct Step<'a> {
-    metrics: &'a mut GenerationMetricsRecorder,
-    cycle: &'a mut CycleRecovery,
-    sampler: &'a mut Sampler,
-}
-
-impl Step<'_> {
-    /// Finishes a decode step: the verified drafts, then the chosen token,
-    /// and the drafts reported for the next step.
-    fn receive(
-        self,
-        session: &mut crate::Session,
-        (started, pending): (Instant, crate::session::PendingSessionDecode),
-        history: Option<&[u32]>,
-    ) -> Result<(Vec<u32>, Vec<u32>)> {
-        let output = session.finish_decode(pending)?;
-        self.metrics.record_decode(started.elapsed(), output.accepted.len() + 1);
-        let history = history.unwrap_or_default();
-        let chosen = self.cycle.choose(self.metrics, &output, history, self.sampler)?;
-        let mut tokens = output.accepted;
-        tokens.push(chosen);
-        Ok((tokens, output.drafts))
     }
 }
 

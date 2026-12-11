@@ -7,6 +7,7 @@ use models::weights::{
 
 use super::*;
 
+mod bank;
 mod block_grid;
 mod embedding;
 
@@ -27,9 +28,6 @@ fn executes_direct_fp8_formats_on_metal() -> Result<()> {
     let output = multiplied.forward(&input, &stream)?;
     assert_eq!(output.dtype()?, crate::engine::Dtype::Bfloat16);
     assert_eq!(output.to_vec_f32(&stream)?, [11.0, -1.0]);
-    let divided =
-        BoundLinear::load(&tensors, &binding(Float8ScaleMode::InverseMultiplier), &stream)?;
-    assert_eq!(divided.forward(&input, &stream)?.to_vec_f32(&stream)?, [3.5, -1.0]);
     for binding in [
         static_binding(Float8ParameterDType::F32, "input_scale"),
         static_binding(Float8ParameterDType::BF16, "input_scale_bf16"),

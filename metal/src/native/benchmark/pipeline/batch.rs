@@ -47,6 +47,7 @@ fn preserves_batched_pipeline_against_synchronous_logits() -> Result<()> {
             sampling: SamplingLogits::None,
             speculation: None,
             blocks: Vec::new(),
+            block_generations: Vec::new(),
         });
     }
     for (step, expected) in expected.iter().enumerate() {

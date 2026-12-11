@@ -52,8 +52,6 @@ pub enum Float8ScaleMode {
     None,
     /// Model values equal stored values multiplied by the scale.
     Multiplier,
-    /// Model values equal stored values divided by the recorded inverse scale.
-    InverseMultiplier,
 }
 
 impl Float8ScaleMode {
@@ -62,7 +60,6 @@ impl Float8ScaleMode {
         match self {
             Self::None => "none",
             Self::Multiplier => "multiplier",
-            Self::InverseMultiplier => "inverse_multiplier",
         }
     }
 }

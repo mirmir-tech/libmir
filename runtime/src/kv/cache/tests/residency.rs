@@ -167,8 +167,16 @@ fn a_short_prompt_moves_a_long_prompts_continuation_out_of_its_way() -> Result<(
     assert_eq!(
         moves,
         [
-            BlockMove { from: BlockId(2), to: BlockId(6) },
-            BlockMove { from: BlockId(3), to: BlockId(7) },
+            BlockMove {
+                from: BlockId(2),
+                to: BlockId(6),
+                to_generation: 1
+            },
+            BlockMove {
+                from: BlockId(3),
+                to: BlockId(7),
+                to_generation: 1
+            },
         ]
     );
     let probe = cache.probe_prefix(&gemma, &[0, 1, 2, 3, 4, 5]);
@@ -194,5 +202,23 @@ fn a_long_run_leaves_room_for_the_one_before_it() -> Result<()> {
     assert_eq!(continued.blocks(), [BlockId(16), BlockId(17)]);
     let short = cache.allocate_blocks(2)?;
     assert_eq!(short.blocks(), [BlockId(34), BlockId(35)]);
+    Ok(())
+}
+
+/// Mapped storage leaves room after every run, short ones included, as free
+/// blocks between runs take no memory.
+#[test]
+fn mapped_storage_leaves_room_after_short_runs() -> Result<()> {
+    let config = CacheConfig {
+        block_size: 16,
+        block_count: 64,
+        dtype: KvCacheDType::Auto,
+    };
+    let mut cache = KvCache::with_residency(config, KvResidency::Mapped);
+    let first = cache.allocate_blocks(8)?;
+    let second = cache.allocate_blocks(8)?;
+    assert_eq!(second.blocks().first(), Some(&BlockId(9)));
+    let continued = cache.allocate_blocks_after(1, first.blocks().last().copied())?;
+    assert_eq!(continued.blocks(), [BlockId(8)]);
     Ok(())
 }

@@ -29,6 +29,7 @@ mirtal::metal_kernel! {
         templates: [
             InT: dtype = bf16, StT: dtype = f32, DK: int = 128, DV: int = 128,
             HK: int = 8, HV: int = 16, STEPS: int = 4, TRAIL: bool = false, STATES: int = 16,
+            CHANNEL_DECAY: bool = false,
         ],
         inputs: [query: InT, key: InT, value: InT, decay: f32, update: f32, state: StT],
         outputs: [output: InT, next_state: StT],
@@ -44,6 +45,7 @@ mirtal::metal_kernel! {
         templates: [
             InT: dtype = bf16, StT: dtype = f32, DK: int = 128, DV: int = 128,
             HK: int = 8, HV: int = 16, STEPS: int = 4, TRAIL: bool = false, STATES: int = 16,
+            CHANNEL_DECAY: bool = false,
         ],
         inputs: [query: InT, key: InT, value: InT, decay: f32, update: f32, state: StT],
         outputs: [output: InT, next_state: StT],
@@ -129,6 +131,7 @@ impl Recurrence {
                 template("STEPS", v[1])?,
                 TemplateArg::bool("TRAIL", false),
                 template("STATES", v[0] * v[2])?,
+                TemplateArg::bool("CHANNEL_DECAY", false),
             ]),
         )?)
     }

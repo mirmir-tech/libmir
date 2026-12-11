@@ -37,7 +37,7 @@ impl Reference {
         let identity = format.scale_mode == "none"
             && format.scale_granularity == "none"
             && format.scale_dtype.is_none();
-        let explicit = matches!(format.scale_mode.as_str(), "multiplier" | "inverse_multiplier")
+        let explicit = format.scale_mode == "multiplier"
             && matches!(format.scale_granularity.as_str(), "tensor" | "output_channel")
             && format
                 .scale_dtype

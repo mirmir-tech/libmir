@@ -4,16 +4,18 @@ use super::CudaBackend;
 use crate::{
     CudaTensor, CudaTensorDType, CudaTensorSet, Error, Result,
     kernels::{
-        DirectE5M2WeightOnlyTensorCoreLinear, DirectFp8Activation, DirectFp8CachedLinear,
-        DirectFp8CublasLtLinear, DirectFp8Embedding, DirectFp8EmbeddingBatch,
-        DirectFp8EmbeddingSpec, DirectFp8Format, DirectFp8Linear, DirectFp8Scale, DirectFp8Scales,
-        DirectFp8Spec, DirectFp8TensorCoreLinear,
+        DirectE5M2WeightOnlyTensorCoreLinear, DirectFp8Activation, DirectFp8BlockScales,
+        DirectFp8BlockVector, DirectFp8CachedLinear, DirectFp8CublasLtLinear, DirectFp8Embedding,
+        DirectFp8EmbeddingBatch, DirectFp8EmbeddingSpec, DirectFp8Format, DirectFp8Linear,
+        DirectFp8Scale, DirectFp8Scales, DirectFp8Spec, DirectFp8TensorCoreLinear,
     },
 };
 
+mod blockwise;
 mod candidate;
 mod contract;
 mod embedding;
+pub(in crate::backend) use blockwise::{BlockwiseScratch, BlockwiseScratchKey};
 use contract::{execution_contract, unsupported};
 pub use embedding::DirectFp8EmbeddingLookup;
 mod load;
@@ -56,12 +58,21 @@ pub(in crate::backend) struct DirectFp8Layout {
 #[derive(Clone, Debug)]
 /// Prepared BF16-input projection retaining direct checkpoint tensors.
 pub struct DirectFp8Bf16Linear {
-    operation: candidate::Candidate,
+    operation: Execution,
     stream: mircuda::Stream,
     spec: DirectFp8Spec,
     scale_dtype: Option<CudaTensorDType>,
     identity_scale: Option<DeviceBuffer<f32>>,
     has_bias: bool,
+}
+
+/// The portable or tuned candidates, the few-token block-scaled vector
+/// product, or the blockwise prefill product.
+#[derive(Clone, Debug)]
+enum Execution {
+    Candidate(candidate::Candidate),
+    Vector(DirectFp8BlockVector),
+    Blockwise(std::sync::Arc<blockwise::BlockwiseLinear>),
 }
 
 impl DirectFp8CheckpointWeight {
@@ -100,8 +111,23 @@ impl DirectFp8CheckpointWeight {
                     .is_some_and(|value| value.dtype() == CudaTensorDType::F32)))
         .then(|| identity_scale(backend))
         .transpose()?;
-        let operation =
-            tuning::prepare(backend, self, spec, tensor_core_scale, identity_scale.as_ref())?;
+        let blockwise = (self.scales.is_some() && blockwise::admitted(backend, spec))
+            .then(|| blockwise::BlockwiseLinear::prepare(backend, spec))
+            .transpose()?;
+        let vector = self.scales.is_some() && DirectFp8BlockVector::admitted(spec);
+        let operation = match blockwise {
+            Some(linear) => Execution::Blockwise(std::sync::Arc::new(linear)),
+            None if vector => {
+                Execution::Vector(DirectFp8BlockVector::compile(&backend.inner.compiler, spec)?)
+            },
+            None => Execution::Candidate(tuning::prepare(
+                backend,
+                self,
+                spec,
+                tensor_core_scale,
+                identity_scale.as_ref(),
+            )?),
+        };
         Ok(DirectFp8Bf16Linear {
             operation,
             stream: backend.inner.stream.clone(),
@@ -142,8 +168,30 @@ impl DirectFp8Bf16Linear {
         output: &mut DeviceBuffer<bf16>,
     ) -> Result<()> {
         self.validate_weight(weight)?;
-        self.operation
-            .execute(&self.stream, input, weight, self.identity_scale.as_ref(), output)
+        match &self.operation {
+            Execution::Candidate(candidate) => {
+                candidate.execute(&self.stream, input, weight, self.identity_scale.as_ref(), output)
+            },
+            Execution::Vector(vector) => {
+                let (weight_bytes, scales) = block_scaled(weight)?;
+                let scales = match (scales.as_f32(), scales.as_bf16()) {
+                    (Some(values), _) => DirectFp8BlockScales::F32(values),
+                    (None, Some(values)) => DirectFp8BlockScales::Bf16(values),
+                    (None, None) => {
+                        return Err(Error::DTypeMismatch {
+                            name: scales.name().into(),
+                            expected: "BF16 or F32 block scales",
+                        });
+                    },
+                };
+                let bias = candidate::bias(weight)?;
+                vector.execute(&self.stream, input, weight_bytes, scales, bias, output)
+            },
+            Execution::Blockwise(linear) => {
+                let (weight_bytes, scales) = block_scaled(weight)?;
+                linear.execute(&self.stream, input, weight_bytes, scales, output)
+            },
+        }
     }
 
     fn validate_weight(&self, weight: &DirectFp8CheckpointWeight) -> Result<()> {
@@ -165,4 +213,17 @@ impl DirectFp8Bf16Linear {
             ))
         }
     }
+}
+
+/// E4M3 codes and block scales of a block-scaled checkpoint weight.
+fn block_scaled(weight: &DirectFp8CheckpointWeight) -> Result<(&DeviceBuffer<u8>, &CudaTensor)> {
+    let codes = weight.weight.as_f8_e4m3().ok_or_else(|| Error::DTypeMismatch {
+        name: weight.weight.name().into(),
+        expected: "F8_E4M3",
+    })?;
+    let scales = weight
+        .scales
+        .as_ref()
+        .ok_or(Error::InvalidExecutionPlan("block-scaled direct FP8 needs block scales"))?;
+    Ok((codes, scales))
 }

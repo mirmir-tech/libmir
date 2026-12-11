@@ -1,7 +1,9 @@
+use std::mem;
+
 use foundation::model::ModelId;
 use uuid::Uuid;
 
-use super::{BlockHash, BlockId, BlockMove, BlockTable, KvCache, KvWritePlan};
+use super::{BlockHash, BlockId, BlockMove, BlockTable, FreedBlock, KvCache, KvWritePlan};
 use crate::error::{Result, RuntimeError};
 
 mod prefill;
@@ -19,6 +21,7 @@ pub struct KvSessionState {
     /// Cached blocks the last prefill allocation moved out of the table's
     /// way, for the backend to copy before the prefill writes.
     block_moves: Vec<BlockMove>,
+    freed_blocks: Vec<FreedBlock>,
 }
 
 #[derive(Debug, Clone)]
@@ -81,13 +84,19 @@ impl KvSessionState {
             last_hash: None,
             prefix_cacheable: true,
             block_moves: Vec::new(),
+            freed_blocks: Vec::new(),
         }
     }
 
     /// The cached blocks the last prefill allocation moved, which the
     /// backend copies before that prefill writes its blocks.
     pub fn take_block_moves(&mut self) -> Vec<BlockMove> {
-        std::mem::take(&mut self.block_moves)
+        mem::take(&mut self.block_moves)
+    }
+
+    /// Blocks freed across the cache since the last prefill allocation.
+    pub fn take_freed_blocks(&mut self) -> Vec<FreedBlock> {
+        mem::take(&mut self.freed_blocks)
     }
 
     pub fn append_decode(
@@ -112,7 +121,9 @@ impl KvSessionState {
         let token_offset = self.tokens.len();
         let allocated_block = if token_offset == self.table.capacity(cache.block_size()) {
             let block = cache.allocate_after(self.table.blocks().last().copied())?;
-            self.table.push(block);
+            cache.mark_reused_by(&self.model, block);
+            let generation = cache.block_generation(block)?;
+            self.table.push_with_generation(block, generation);
             Some(block)
         } else {
             None
@@ -130,7 +141,10 @@ impl KvSessionState {
     /// speculative decoding writes drafts past the session's last token.
     pub fn reserve_capacity_in_place(&mut self, cache: &mut KvCache, tokens: usize) -> Result<()> {
         while self.table.capacity(cache.block_size()) < tokens {
-            self.table.push(cache.allocate_after(self.table.blocks().last().copied())?);
+            let block = cache.allocate_after(self.table.blocks().last().copied())?;
+            cache.mark_reused_by(&self.model, block);
+            let generation = cache.block_generation(block)?;
+            self.table.push_with_generation(block, generation);
         }
         Ok(())
     }

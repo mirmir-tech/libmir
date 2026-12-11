@@ -5,8 +5,8 @@ use super::{
 use crate::{
     error::{ModelsError, Result},
     semantic::{
-        ActivationSpec, FeedForwardSpec, MixerSpec, QkNormalization, RoutedExpertsSpec,
-        SemanticModelSpec,
+        ActivationSpec, FeedForwardSpec, LinearAttentionKindSpec, MixerSpec, QkNormalization,
+        RoutedExpertsSpec, SemanticModelSpec,
     },
 };
 
@@ -147,6 +147,11 @@ fn individual_experts(tensors: &[TensorBinding], index: usize, count: usize) -> 
 
 fn mixer_complete(mixer: &MixerSpec, tensors: &[TensorBinding], index: usize) -> bool {
     match mixer {
+        MixerSpec::LinearAttention(linear)
+            if matches!(linear.kind, LinearAttentionKindSpec::KimiDelta { .. }) =>
+        {
+            kimi_delta_complete(tensors, index)
+        },
         MixerSpec::LinearAttention(_) => [
             LinearAttentionTensorRole::DecayLog,
             LinearAttentionTensorRole::Convolution,
@@ -180,6 +185,34 @@ fn mixer_complete(mixer: &MixerSpec, tensors: &[TensorBinding], index: usize) ->
                 && has_layer(tensors, index, LayerTensorRole::KeyNorm) == normalized
         },
     }
+}
+
+/// Kimi Delta Attention: its own tensors and the query, key, value and
+/// output projections it shares with softmax attention.
+fn kimi_delta_complete(tensors: &[TensorBinding], index: usize) -> bool {
+    [
+        LinearAttentionTensorRole::QueryConvolution,
+        LinearAttentionTensorRole::KeyConvolution,
+        LinearAttentionTensorRole::ValueConvolution,
+        LinearAttentionTensorRole::DecayLog,
+        LinearAttentionTensorRole::TimeBias,
+        LinearAttentionTensorRole::DecayDown,
+        LinearAttentionTensorRole::DecayUp,
+        LinearAttentionTensorRole::BetaProjection,
+        LinearAttentionTensorRole::GateDown,
+        LinearAttentionTensorRole::GateUp,
+        LinearAttentionTensorRole::Norm,
+    ]
+    .into_iter()
+    .all(|tensor| has_layer(tensors, index, LayerTensorRole::LinearAttention { tensor }))
+        && [
+            AttentionProjectionRole::Query,
+            AttentionProjectionRole::Key,
+            AttentionProjectionRole::Value,
+            AttentionProjectionRole::Output,
+        ]
+        .into_iter()
+        .all(|projection| has_attention(tensors, index, projection))
 }
 
 fn has_layer(tensors: &[TensorBinding], index: usize, tensor: LayerTensorRole) -> bool {

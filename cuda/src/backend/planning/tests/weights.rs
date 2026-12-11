@@ -33,7 +33,7 @@ fn explicit_policy_admits_compressed_weights_for_prepared_decode_roles() -> Resu
             DenseExecution::Matrix,
         )?;
         for (rejected, expected) in [
-            (DensePlanRequest { tokens: 2, ..request }, DenseExecution::Matrix),
+            (DensePlanRequest { tokens: 2, ..request }, DenseExecution::Vector),
             (
                 DensePlanRequest {
                     input_features: input_features + 1,

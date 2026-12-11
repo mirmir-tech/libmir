@@ -112,3 +112,4 @@ fn declared_booleans_accept_python_spelling_only() -> Result<()> {
     assert!(normalize(&call("no", "2023"), &conversation()).is_err());
     Ok(())
 }
+mod gemma;

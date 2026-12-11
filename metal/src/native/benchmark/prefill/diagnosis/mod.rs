@@ -148,6 +148,7 @@ fn diagnose(
                     sampling: SamplingLogits::None,
                     speculation: None,
                     blocks: Vec::new(),
+                    block_generations: Vec::new(),
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -214,6 +215,7 @@ fn request(
             cache_checkpoints: (2048..context).step_by(2048).collect(),
             block_table: BlockTable::with_block_size(16),
             block_moves: Vec::new(),
+            freed_blocks: Vec::new(),
             cached_tokens: 0,
             generation_tokens: None,
             sampling_logits: SamplingLogits::None,

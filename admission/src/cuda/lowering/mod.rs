@@ -11,7 +11,9 @@ use crate::{
     capability::Operations,
     decoder::{DecoderFeatures, Feature, lower_features},
     lowering::{
-        Activation, FeedForwardLowering, LatentGeometry, MixerLowering, lower_feed_forward,
+        Activation, FeedForwardLowering, LatentGeometry, MixerLowering,
+        linear::{kimi_delta_kernel, linear_neighbours},
+        lower_feed_forward,
     },
 };
 
@@ -52,6 +54,7 @@ impl CudaDecoderPlan {
     /// Lowers every layer; `declared_attention_scale` is the configuration's.
     pub fn lower(spec: &SemanticModelSpec, declared_attention_scale: Option<f64>) -> Result<Self> {
         let decoder = &spec.decoder;
+        linear_neighbours(&decoder.layers)?;
         let layers = decoder.layers.iter().map(lower_layer).collect::<Result<Vec<_>>>()?;
         let repeated = RepeatedLayer::of(spec, &layers).map(Box::new);
         let mut features = lower_features(spec, declared_attention_scale)?;
@@ -105,11 +108,19 @@ fn lower_layer(layer: &DecoderLayerSpec) -> Result<CudaLayer> {
     if let MixerLowering::Latent(geometry) = mixer {
         latent_kernel(geometry).map_err(refuse)?;
     }
+    if let MixerSpec::LinearAttention(linear) = &layer.mixer {
+        kimi_delta_kernel(linear).map_err(refuse)?;
+    }
     if let MixerSpec::LatentAttention(latent) = &layer.mixer {
-        // The latent kernels rotate a key part, and not by Llama 3's blend.
-        let rotates = matches!(&latent.position, PositionEncodingSpec::Rotary(rotary)
-            if !matches!(rotary.scaling, Some(RopeScalingSpec::PiecewiseFrequency { .. })));
-        if !rotates {
+        // The latent kernels rotate the key part other than by Llama 3's
+        // blend, or leave it unrotated (Kimi Linear's `mla_use_nope`).
+        let rotation = match &latent.position {
+            PositionEncodingSpec::Rotary(rotary) => {
+                !matches!(rotary.scaling, Some(RopeScalingSpec::PiecewiseFrequency { .. }))
+            },
+            PositionEncodingSpec::None => true,
+        };
+        if !rotation {
             return Err(refuse(Unlowerable::LatentRotary));
         }
         latent_query_temperature(latent.query_temperature).map_err(refuse)?;

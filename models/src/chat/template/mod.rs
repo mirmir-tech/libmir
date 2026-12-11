@@ -1,13 +1,14 @@
 mod clock;
 mod config;
 mod fallback;
+mod generation;
 mod protocol;
 mod reasoning;
 mod render;
 mod tools;
 use foundation::conversation::Conversation;
 pub use reasoning::{ReasoningEffort, ReasoningHistory, ReasoningMode, TemplateControls};
-pub use tools::ToolCallPrefix;
+pub use tools::{ToolCallPrefix, ToolSyntax};
 
 use self::{
     config::{ModelTemplateConfig, TemplateTokens},
@@ -114,7 +115,7 @@ impl ChatTemplate {
     /// to the prompt. Reasoning generation can emit it after its channel
     /// closes.
     pub fn named_tool_prefix(&self, conversation: &Conversation) -> Result<Option<ToolCallPrefix>> {
-        tools::prefix(self.template.as_deref(), conversation, ReasoningMode::Disabled)
+        tools::named_prefix(self.template.as_deref(), conversation)
     }
 
     #[must_use]

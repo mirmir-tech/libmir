@@ -115,12 +115,27 @@ fn shared_key(
     )
 }
 
-/// Metal's arenas grow to the blocks taken; CUDA allocates its whole pool.
-const fn residency(target: BackendTarget) -> KvResidency {
+/// Metal's arenas map the blocks written where the device maps sparse
+/// buffers, else grow to the blocks taken; CUDA allocates its whole pool.
+fn residency(target: BackendTarget) -> KvResidency {
     match target {
-        BackendTarget::Metal => KvResidency::OnDemand,
+        BackendTarget::Metal => metal_residency(),
         BackendTarget::Cuda => KvResidency::Preallocated,
     }
+}
+
+#[cfg(feature = "metal")]
+fn metal_residency() -> KvResidency {
+    if metal::kv_arenas_mapped() {
+        KvResidency::Mapped
+    } else {
+        KvResidency::OnDemand
+    }
+}
+
+#[cfg(not(feature = "metal"))]
+const fn metal_residency() -> KvResidency {
+    KvResidency::OnDemand
 }
 
 fn independent(target: BackendTarget, config: CacheConfig) -> CacheAssignment {
@@ -138,7 +153,7 @@ fn independent(target: BackendTarget, config: CacheConfig) -> CacheAssignment {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Arc, BackendTarget, CacheConfig, KvCachePools, ModelMemoryEstimate};
 
     #[test]
     fn compatible_metal_models_share_logical_blocks() {

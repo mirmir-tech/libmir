@@ -1,4 +1,10 @@
-use crate::tokenizer::{TextTokenizer, protocol::OutputMarkerIds};
+mod channel;
+
+use self::channel::{channel, named_channel, prompt_requests_reasoning, state};
+use crate::{
+    chat::ToolSyntax,
+    tokenizer::{TextTokenizer, protocol::OutputMarkerIds},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GenerationChannel {
@@ -26,7 +32,7 @@ enum State {
     Reasoning,
     ToolCalls,
     RoleName,
-    XmlToolCalls,
+    ToolBlock(ToolSyntax),
     ConstrainedToolCalls,
     ConstrainedReasoning(u32),
     ChannelName(String),
@@ -43,7 +49,17 @@ impl OutputNormalizer {
         channel: Option<GenerationChannel>,
     ) -> Option<GenerationToken> {
         self.pending_ids.push(id);
-        let channel = channel?;
+        let Some(channel) = channel else {
+            // A Gemma 4 `<|channel>` names its channel on the following line.
+            if self.markers.channel.contains(&id) {
+                self.state = State::ChannelName(String::new());
+            }
+            return None;
+        };
+        if channel == GenerationChannel::Reasoning && matches!(self.state, State::ChannelName(_)) {
+            return self.push_text(text);
+        }
+        let text = self.tool_text(id, channel, text);
         self.state = state(channel);
         self.nonempty(text, channel)
     }
@@ -69,8 +85,9 @@ impl OutputNormalizer {
     #[must_use]
     pub fn without_tool_protocol(mut self) -> Self {
         self.markers.tool_calls.clear();
-        self.markers.xml_tool_start.clear();
-        self.markers.xml_tool_end.clear();
+        self.markers.tool_open.clear();
+        self.markers.tool_close.clear();
+        self.markers.tool_quote.clear();
         self
     }
 
@@ -80,9 +97,7 @@ impl OutputNormalizer {
         prefix: &crate::chat::ToolCallPrefix,
     ) -> Self {
         let mut normalizer = Self::new(tokenizer, prompt);
-        normalizer.state = match prefix {
-            crate::chat::ToolCallPrefix::XmlFunction(_) => State::XmlToolCalls,
-        };
+        normalizer.state = State::ToolBlock(prefix.syntax);
         normalizer
     }
 
@@ -110,15 +125,23 @@ impl OutputNormalizer {
             return self.nonempty(text, GenerationChannel::Reasoning);
         }
         if matches!(self.state, State::ConstrainedToolCalls) {
+            let text = self.tool_text(id, GenerationChannel::ToolCalls, text);
             return self.nonempty(text, GenerationChannel::ToolCalls);
         }
-        if self.markers.xml_tool_start.contains(&id) && !matches!(self.state, State::Reasoning) {
-            self.state = State::XmlToolCalls;
-            return self.nonempty("<tool_call>".into(), GenerationChannel::ToolCalls);
+        if let Some(syntax) = self.markers.opens_tool(id)
+            && !matches!(self.state, State::Reasoning)
+        {
+            self.state = State::ToolBlock(syntax);
+            return self.nonempty(syntax.open().into(), GenerationChannel::ToolCalls);
         }
-        if self.markers.xml_tool_end.contains(&id) && matches!(self.state, State::XmlToolCalls) {
-            self.state = State::Content;
-            return self.nonempty("</tool_call>".into(), GenerationChannel::ToolCalls);
+        if let State::ToolBlock(syntax) = self.state {
+            if self.markers.closes_tool(id, syntax) {
+                self.state = State::Content;
+                return self.nonempty(syntax.close().into(), GenerationChannel::ToolCalls);
+            }
+            if self.markers.tool_quote.contains(&id) {
+                return self.nonempty(ToolSyntax::GEMMA_QUOTE.into(), GenerationChannel::ToolCalls);
+            }
         }
         if self.markers.turn_start.contains(&id) {
             self.state = State::RoleName;
@@ -175,6 +198,14 @@ impl OutputNormalizer {
         self.state = state(named_channel(name));
     }
 
+    /// Tool-call protocol tokens keep their spelling in the tool payload.
+    fn tool_text(&self, id: u32, channel: GenerationChannel, text: String) -> String {
+        match self.markers.tool_literal(id) {
+            Some(literal) if channel == GenerationChannel::ToolCalls => literal.into(),
+            _ => text,
+        }
+    }
+
     fn nonempty(&mut self, text: String, channel: GenerationChannel) -> Option<GenerationToken> {
         if text.is_empty() {
             return None;
@@ -186,44 +217,6 @@ impl OutputNormalizer {
             text,
             channel,
         })
-    }
-}
-
-fn prompt_requests_reasoning(prompt: &str) -> bool {
-    unmatched(prompt, "<think>", "</think>")
-        || unmatched(prompt, "<|analysis|>", "<|final|>")
-        || unmatched(prompt, "<|channel>thought", "<channel|>")
-        || unmatched(prompt, "<|channel|>analysis", "<|end|>")
-}
-
-fn unmatched(text: &str, start: &str, end: &str) -> bool {
-    text.rfind(start)
-        .is_some_and(|start| text.rfind(end).is_none_or(|end| start > end))
-}
-
-const fn channel(state: &State) -> GenerationChannel {
-    match state {
-        State::Reasoning | State::ConstrainedReasoning(_) => GenerationChannel::Reasoning,
-        State::ToolCalls | State::XmlToolCalls | State::ConstrainedToolCalls => {
-            GenerationChannel::ToolCalls
-        },
-        State::Content | State::RoleName | State::ChannelName(_) => GenerationChannel::Content,
-    }
-}
-
-fn named_channel(name: &str) -> GenerationChannel {
-    match name.trim().to_ascii_lowercase().as_str() {
-        "analysis" | "reasoning" | "thought" => GenerationChannel::Reasoning,
-        "tool" | "tool_calls" => GenerationChannel::ToolCalls,
-        _ => GenerationChannel::Content,
-    }
-}
-
-const fn state(channel: GenerationChannel) -> State {
-    match channel {
-        GenerationChannel::Content => State::Content,
-        GenerationChannel::Reasoning => State::Reasoning,
-        GenerationChannel::ToolCalls => State::ToolCalls,
     }
 }
 

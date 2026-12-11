@@ -20,11 +20,13 @@ mod embedding;
 mod encoder;
 #[cfg(feature = "diagnostics")]
 mod fingerprint;
+mod float8_experts;
 mod gated_attention;
 mod gated_delta;
 mod geometry;
 mod ggml;
 mod gptq;
+mod kimi_delta;
 mod latent_moe;
 mod linear_fp8;
 mod logit_shaping;
@@ -71,8 +73,8 @@ pub use decision::{
 pub use decoder::{NormFormula, RmsNorm, RmsNormUnit, Rope, RopeSpec};
 pub(crate) use dense_cast::DenseCast;
 pub(crate) use direct_fp8::{
-    DirectE5M2WeightOnlyTensorCoreLinear, DirectFp8CachedLinear, DirectFp8CublasLtLinear,
-    DirectFp8TensorCoreLinear,
+    DirectE5M2WeightOnlyTensorCoreLinear, DirectFp8BlockScales, DirectFp8BlockVector,
+    DirectFp8CachedLinear, DirectFp8CublasLtLinear, DirectFp8TensorCoreLinear,
 };
 pub use direct_fp8::{
     DirectFp8Activation, DirectFp8Embedding, DirectFp8EmbeddingBatch, DirectFp8EmbeddingSpec,
@@ -86,6 +88,10 @@ pub use encoder::{
 };
 #[cfg(feature = "diagnostics")]
 pub(crate) use fingerprint::ActivationFingerprint;
+pub use float8_experts::{
+    FLOAT8_ACTIVATION_GROUP, Float8ExpertActivations, Float8ExpertOperands, Float8ExpertSpec,
+    Float8GatheredExperts, Float8Rows, Float8ScaleBlock,
+};
 pub use gated_attention::GatedAttentionSplit;
 pub use gated_delta::{
     GatedDeltaAlphaBeta, GatedDeltaAlphaBetaSplit, GatedDeltaBatchConvolution,
@@ -102,6 +108,10 @@ pub use ggml::{
     GgmlRouteCombine, GgmlRowPlacement, GgmlScaledRows, GgmlSelections, GgmlSpec,
 };
 pub use gptq::{GptqLaunch, GptqLinear, GptqSpec};
+pub use kimi_delta::{
+    KimiDeltaChunked, KimiDeltaChunkedInputs, KimiDeltaChunkedScratch, KimiDeltaGateInputs,
+    KimiDeltaKernels, KimiDeltaRecurrenceInputs, KimiDeltaSpec,
+};
 pub use latent_moe::{ReluSquaredBf16, SigmoidRouter, SigmoidRouterOutputs, SigmoidRouterSpec};
 pub use linear_fp8::{BlockFp8LinearKernels, BlockFp8LinearSpec};
 pub(crate) use logit_shaping::{LogitShaping, LogitShapingBf16};
@@ -112,8 +122,9 @@ pub use mamba2::{
 pub use mla::{
     LatentAbsorption, LatentAttention, LatentAttentionInputs, LatentAttentionLayer,
     LatentAttentionSpec, LatentAttentionWorkspace, LatentCacheView, LatentExpandedMetadata,
-    LatentExpandedRow, LatentExpandedRows, LatentExpansion, LatentExpansionBuffers, LatentUpLayout,
-    LatentUpWeights,
+    LatentExpandedRow, LatentExpandedRows, LatentExpansion, LatentExpansionBuffers, LatentRotary,
+    LatentSegment, LatentSegmentPlans, LatentSegmentedLaunch, LatentUpLayout, LatentUpWeights,
+    latent_segments,
 };
 pub use mrope::{Mrope, MropeSpec};
 pub use mxfp4::{

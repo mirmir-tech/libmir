@@ -23,7 +23,7 @@ pub use binding::{
     GgmlCompanion, GptqBits, GptqCheckpointFormat, GptqPacking, GptqQuantization, GptqScaleDType,
     GptqStorageDType, GroupedAffineQuantization, HybridDecoderLayerBindings, HybridMixerBindings,
     HybridMoeAttentionBindings, HybridMoeDenseBindings, HybridMoeExpertBindings,
-    HybridMoeLayerBindings, HybridMoeRouterBindings, LatentAttentionBindings,
+    HybridMoeLayerBindings, HybridMoeRouterBindings, KimiDeltaBindings, LatentAttentionBindings,
     LatentAttentionTensorRole, LatentDecoderLayerBindings, LatentProjectionBindings,
     LatentProjectionRole, LatentQueryBindings, LatentRoutedBindings, LatentUpBindings, LayerSlot,
     LayerTensorRole, LinearAttentionBindings, LinearAttentionTensorRole, LogicalTensorRole,

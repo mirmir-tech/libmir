@@ -3,19 +3,21 @@ use mircuda::{DeviceBuffer, Stream, bf16};
 use super::super::CudaBackend;
 use crate::{
     Result,
+    backend::scratch_pool::SharedScratch,
     kernels::{
-        DenseGateUpLayout, DenseGatedActivation, SelectedDenseDispatch, SelectedDenseGateLaunch,
-        SelectedDenseMoe, SelectedDenseReduceLaunch,
+        DenseGateUpLayout, DenseGatedActivation, SelectedDenseGateLaunch, SelectedDenseMoe,
+        SelectedDenseReduceLaunch,
     },
 };
 
 mod canonical;
+mod scratch;
 mod tensor_core;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 mod weights;
 
-use tensor_core::TensorCoreScratch;
+pub(in crate::backend) use scratch::{SelectedDenseScratch, SelectedDenseScratchKey};
 pub use weights::DenseExpertWeights;
 
 /// What a selected-expert plan compiles in from its banks beyond their
@@ -54,19 +56,9 @@ impl DenseExpertWeights {
 pub(in crate::backend) struct SelectedDenseMoeBf16 {
     operation: SelectedDenseMoe,
     layout: DenseExpertLayout,
-    down_partial: DeviceBuffer<f32>,
-    dispatch: Option<ExpertMajorScratch>,
-    tensor_core: Option<TensorCoreScratch>,
+    /// Buffers shared with every other plan of this shape.
+    scratch: SharedScratch<SelectedDenseScratch>,
     stream: Stream,
-}
-
-#[derive(Debug)]
-struct ExpertMajorScratch {
-    counts: DeviceBuffer<u32>,
-    offsets: DeviceBuffer<u32>,
-    cursors: DeviceBuffer<u32>,
-    assignments: DeviceBuffer<u32>,
-    experts: DeviceBuffer<u32>,
 }
 
 impl SelectedDenseMoeBf16 {
@@ -79,36 +71,30 @@ impl SelectedDenseMoeBf16 {
     ) -> Result<Self> {
         let spec = weights.spec(tokens, selected_count, activation)?;
         let operation = SelectedDenseMoe::compile(&backend.inner.compiler, spec)?;
-        let expert_major = operation.prefers_expert_major();
-        let assignments = tokens
-            .checked_mul(selected_count)
-            .ok_or(crate::Error::InvalidDecoderKernel("dense expert assignment size overflow"))?;
-        let partial_elements = if tokens == 1 || expert_major {
-            assignments.checked_mul(spec.input_features).ok_or(
-                crate::Error::InvalidDecoderKernel(
-                    "dense selected-expert down scratch size overflow",
-                ),
-            )?
-        } else {
-            1
+        let key = SelectedDenseScratchKey {
+            tokens,
+            selected: selected_count,
+            input: spec.input_features,
+            output: spec.output_features,
+            experts: spec.expert_count,
+            expert_major: operation.prefers_expert_major(),
         };
-        let tensor_core =
-            expert_major.then(|| TensorCoreScratch::new(backend, &operation)).transpose()?;
+        let scratch = backend
+            .inner
+            .selected_dense_scratch
+            .acquire(key, || SelectedDenseScratch::new(backend, key, &operation))?;
         Ok(Self {
             operation,
             layout: weights.layout(),
-            down_partial: backend.inner.pool.allocate(&backend.inner.stream, partial_elements)?,
-            dispatch: tensor_core
-                .is_some()
-                .then(|| ExpertMajorScratch::new(backend, spec.expert_count, assignments))
-                .transpose()?,
-            tensor_core,
+            scratch,
             stream: backend.inner.stream.clone(),
         })
     }
 
+    // The scratch guard is held to the last launch; the lint cannot see it.
+    #[allow(clippy::significant_drop_tightening)]
     pub(in crate::backend) fn execute(
-        &mut self,
+        &self,
         input: &DeviceBuffer<bf16>,
         selected: &DeviceBuffer<u32>,
         routing: &DeviceBuffer<bf16>,
@@ -136,45 +122,31 @@ impl SelectedDenseMoeBf16 {
             up_bias,
             output: intermediate,
         };
-        let mut dispatch = self.dispatch.as_mut().map(ExpertMajorScratch::borrow);
-        if let Some(dispatch) = dispatch.as_mut() {
-            self.operation.prepare_expert_major(&self.stream, selected, dispatch)?;
+        let mut guard = self.scratch.lock()?;
+        let scratch = &mut *guard;
+        if let Some(expert_major) = scratch.expert_major.as_mut() {
+            let mut dispatch = expert_major.dispatch.borrow();
+            self.operation.prepare_expert_major(&self.stream, selected, &mut dispatch)?;
             let down = &weights.down;
             let down_weight = down.weight.as_bf16().ok_or_else(|| dtype(&down.weight))?;
             let down_bias =
                 down.bias.as_ref().and_then(crate::CudaTensor::as_bf16).unwrap_or(fallback);
-            return self
-                .tensor_core
-                .as_mut()
-                .ok_or(crate::Error::InvalidExecutionPlan(
-                    "dense grouped tensor-core execution was not prepared",
-                ))?
-                .execute(
-                    &self.operation,
-                    &self.stream,
-                    input,
-                    selected,
-                    routing,
-                    gate_weight,
-                    gate_bias,
-                    down_weight,
-                    down_bias,
-                    intermediate,
-                    &mut self.down_partial,
-                    output,
-                    dispatch,
-                );
+            return expert_major.tensor_core.execute(
+                &self.operation, &self.stream, input, routing, gate_weight, gate_bias, down_weight,
+                down_bias, intermediate, output, &dispatch,
+            );
         }
         self.operation.gated(&self.stream, &mut gate)?;
-        self.reduce(selected, routing, weights, intermediate, output, fallback)
+        let partial = &mut scratch.down_partial;
+        self.reduce(selected, routing, weights, (intermediate, partial), output, fallback)
     }
 
     fn reduce(
-        &mut self,
+        &self,
         selected: &DeviceBuffer<u32>,
         routing: &DeviceBuffer<bf16>,
         weights: &DenseExpertWeights,
-        intermediate: &DeviceBuffer<bf16>,
+        (intermediate, partial): (&DeviceBuffer<bf16>, &mut DeviceBuffer<f32>),
         output: &mut DeviceBuffer<bf16>,
         fallback: &DeviceBuffer<bf16>,
     ) -> Result<()> {
@@ -189,33 +161,10 @@ impl SelectedDenseMoeBf16 {
                 routing,
                 weight: down_weight,
                 bias: down_bias,
-                partial: &mut self.down_partial,
+                partial,
                 output,
             },
         )
-    }
-}
-
-impl ExpertMajorScratch {
-    fn new(backend: &CudaBackend, experts: usize, assignments: usize) -> Result<Self> {
-        let allocate = |elements| backend.inner.pool.allocate(&backend.inner.stream, elements);
-        Ok(Self {
-            counts: allocate(experts)?,
-            offsets: allocate(experts)?,
-            cursors: allocate(experts)?,
-            assignments: allocate(assignments)?,
-            experts: allocate(assignments)?,
-        })
-    }
-
-    fn borrow(&mut self) -> SelectedDenseDispatch<'_> {
-        SelectedDenseDispatch {
-            counts: &mut self.counts,
-            offsets: &mut self.offsets,
-            cursors: &mut self.cursors,
-            assignments: &mut self.assignments,
-            experts: &mut self.experts,
-        }
     }
 }
 

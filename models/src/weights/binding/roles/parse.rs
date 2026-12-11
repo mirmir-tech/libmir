@@ -78,6 +78,8 @@ fn canonical_path(name: &str) -> String {
     // Mixtral-style checkpoints (Phi-3.5-MoE) name the routed block
     // `block_sparse_moe`; its router and expert banks read as `mlp`'s.
     let path = path.replace(".block_sparse_moe.", ".mlp.");
+    // MLX-LM's Kimi Linear keeps the router's correction bias beside it.
+    let path = path.replace(".mlp.e_score_correction_bias", ".mlp.gate.e_score_correction_bias");
     let path = path.as_str();
     path.strip_suffix("_blocks")
         .or_else(|| path.strip_suffix(".weight_packed"))
@@ -178,15 +180,22 @@ pub(super) fn layer(suffix: &str) -> LayerTensorRole {
         "mixer.in_proj.weight" => state_space(StateSpaceTensorRole::InputProjection),
         "mixer.norm.weight" => state_space(StateSpaceTensorRole::GatedNorm),
         "mixer.out_proj.weight" => state_space(StateSpaceTensorRole::OutputProjection),
-        "mixer.gate.e_score_correction_bias" | "mlp.gate.e_score_correction_bias" => {
-            LayerTensorRole::RouterCorrectionBias
-        },
+        "mixer.gate.e_score_correction_bias"
+        | "mlp.gate.e_score_correction_bias"
+        | "mlp.e_score_correction_bias" => LayerTensorRole::RouterCorrectionBias,
         "mixer.fc1_latent_proj.weight" => latent(LatentProjectionRole::Input),
         "mixer.fc2_latent_proj.weight" => latent(LatentProjectionRole::Output),
-        _ => per_layer_input(suffix)
-            .or_else(|| individual_expert(suffix))
-            .unwrap_or_else(|| LayerTensorRole::Auxiliary { path: suffix.to_owned() }),
+        _ => other(suffix),
     }
+}
+
+/// A layer tensor no fixed suffix names: per-layer inputs, Kimi Delta
+/// Attention, numbered experts, else auxiliary.
+fn other(suffix: &str) -> LayerTensorRole {
+    per_layer_input(suffix)
+        .or_else(|| super::kimi::kimi_delta(suffix))
+        .or_else(|| individual_expert(suffix))
+        .unwrap_or_else(|| LayerTensorRole::Auxiliary { path: suffix.to_owned() })
 }
 
 const fn attention(projection: AttentionProjectionRole) -> LayerTensorRole {
@@ -229,9 +238,10 @@ fn individual_expert(suffix: &str) -> Option<LayerTensorRole> {
     let (expert_index, projection) = remainder.split_once('.')?;
     let expert_index = expert_index.parse().ok()?;
     let projection = match projection {
-        "gate_proj.weight" => ExpertProjectionRole::Gate,
-        "up_proj.weight" => ExpertProjectionRole::Up,
-        "down_proj.weight" => ExpertProjectionRole::Down,
+        // Mixtral's names, which Kimi Linear keeps: w1 gates, w3 goes up.
+        "gate_proj.weight" | "w1.weight" => ExpertProjectionRole::Gate,
+        "up_proj.weight" | "w3.weight" => ExpertProjectionRole::Up,
+        "down_proj.weight" | "w2.weight" => ExpertProjectionRole::Down,
         _ => return None,
     };
     Some(expert(Some(expert_index), projection))
