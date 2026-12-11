@@ -7,12 +7,14 @@ mod embedding;
 mod norm_gate;
 mod portable;
 mod tensor_core;
+mod vector;
 mod weight_only_tensor_core;
 pub use cached::DirectFp8CachedLinear;
 pub use embedding::{DirectFp8Embedding, DirectFp8EmbeddingBatch, DirectFp8EmbeddingSpec};
 pub use norm_gate::DirectFp8NormGate;
 pub use portable::{DirectFp8Linear, DirectFp8Scales};
 pub use tensor_core::DirectFp8TensorCoreLinear;
+pub use vector::{DirectFp8BlockScales, DirectFp8BlockVector};
 pub use weight_only_tensor_core::DirectE5M2WeightOnlyTensorCoreLinear;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

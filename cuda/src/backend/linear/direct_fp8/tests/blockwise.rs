@@ -24,6 +24,20 @@ fn e4m3(value: i8) -> u8 {
 /// of `1 x 128` E4M3 activations.
 #[test]
 fn block_scaled_prefill_matches_the_reference() -> TestResult {
+    check(TOKENS, |execution| matches!(execution, Execution::Blockwise(_)))
+}
+
+/// Decode of the same projection takes the few-token vector product, whose
+/// BF16 activations stay well inside that bound.
+#[test]
+fn block_scaled_decode_matches_the_reference() -> TestResult {
+    for tokens in [1, 3, 7] {
+        check(tokens, |execution| matches!(execution, Execution::Vector(_)))?;
+    }
+    Ok(())
+}
+
+fn check(tokens: usize, expected: fn(&Execution) -> bool) -> TestResult {
     let backend = CudaBackend::new(CudaConfig::default())?;
     let small = |index: usize, modulus: usize| {
         i8::try_from(index * 7 % modulus).unwrap_or(0) - i8::try_from(modulus / 2).unwrap_or(0)
@@ -33,7 +47,7 @@ fn block_scaled_prefill_matches_the_reference() -> TestResult {
     let scales: Vec<f32> = (0..output_groups * input_groups)
         .map(|index| 2_f32.powi(i32::try_from(index % 4).unwrap_or(0) - 9))
         .collect();
-    let input: Vec<bf16> = (0..TOKENS * INPUT)
+    let input: Vec<bf16> = (0..tokens * INPUT)
         .map(|index| bf16::from_f32(f32::from(small(index, 11)) * 0.37))
         .collect();
     let weight = DirectFp8CheckpointWeight {
@@ -61,12 +75,12 @@ fn block_scaled_prefill_matches_the_reference() -> TestResult {
         inverse_scale: false,
         activation: DirectFp8Activation::Bf16,
     };
-    let operation = weight.prepare(&backend, TOKENS)?;
-    assert!(matches!(operation.operation, Execution::Blockwise(_)));
-    let mut output = backend.pool().allocate_zeroed(backend.stream(), TOKENS * OUTPUT)?;
+    let operation = weight.prepare(&backend, tokens)?;
+    assert!(expected(&operation.operation), "{tokens} tokens: {:?}", operation.operation);
+    let mut output = backend.pool().allocate_zeroed(backend.stream(), tokens * OUTPUT)?;
     operation.execute(&copy(&backend, &input)?, &weight, &mut output)?;
     let actual = read(&backend, &output)?;
-    for token in 0..TOKENS {
+    for token in 0..tokens {
         for row in 0..OUTPUT {
             let terms = (0..INPUT).map(|column| {
                 let scale = scales[(row / 128) * input_groups + column / 128];
@@ -83,8 +97,6 @@ fn block_scaled_prefill_matches_the_reference() -> TestResult {
             );
         }
     }
-    // Decode keeps the portable candidates.
-    assert!(matches!(weight.prepare(&backend, 1)?.operation, Execution::Candidate(_)));
     Ok(())
 }
 

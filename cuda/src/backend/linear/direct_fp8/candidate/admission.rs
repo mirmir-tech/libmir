@@ -18,7 +18,9 @@ pub(super) fn cublaslt_admitted(
         && !has_bias
 }
 
-pub(super) fn bias(weight: &DirectFp8CheckpointWeight) -> Result<Option<&DeviceBuffer<bf16>>> {
+pub(in crate::backend::linear::direct_fp8) fn bias(
+    weight: &DirectFp8CheckpointWeight,
+) -> Result<Option<&DeviceBuffer<bf16>>> {
     weight
         .bias
         .as_ref()

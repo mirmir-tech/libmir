@@ -73,8 +73,8 @@ pub use decision::{
 pub use decoder::{NormFormula, RmsNorm, RmsNormUnit, Rope, RopeSpec};
 pub(crate) use dense_cast::DenseCast;
 pub(crate) use direct_fp8::{
-    DirectE5M2WeightOnlyTensorCoreLinear, DirectFp8CachedLinear, DirectFp8CublasLtLinear,
-    DirectFp8TensorCoreLinear,
+    DirectE5M2WeightOnlyTensorCoreLinear, DirectFp8BlockScales, DirectFp8BlockVector,
+    DirectFp8CachedLinear, DirectFp8CublasLtLinear, DirectFp8TensorCoreLinear,
 };
 pub use direct_fp8::{
     DirectFp8Activation, DirectFp8Embedding, DirectFp8EmbeddingBatch, DirectFp8EmbeddingSpec,

@@ -4,6 +4,7 @@ use mircuda::{Compiler, Context, DeviceBuffer, DeviceElement, Driver, MemoryPool
 
 use super::*;
 
+mod bandwidth;
 mod gathered;
 mod quantize;
 
