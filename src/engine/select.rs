@@ -20,10 +20,7 @@ pub(super) fn engine(config: &RuntimeConfig) -> Result<Engine> {
     reason = "all feature combinations expose one fallible engine constructor"
 )]
 pub(super) fn engine(config: &RuntimeConfig) -> Result<Engine> {
-    let mut metal = config.metal.clone();
-    metal.kv_cache = config.kv_cache;
-    metal.set_max_batch_requests(config.scheduler.max_batch_requests);
-    metal.set_speculation(config.scheduler.speculation);
+    let metal = metal_config(config);
     Ok(Engine {
         inner: EngineInner::Metal(metal::MetalBackend::try_new(metal)?),
     })
@@ -35,10 +32,7 @@ pub(super) fn engine(config: &RuntimeConfig) -> Result<Engine> {
     reason = "all feature combinations expose one fallible engine constructor"
 )]
 pub(super) fn engine(config: &RuntimeConfig) -> Result<Engine> {
-    let mut metal = config.metal.clone();
-    metal.kv_cache = config.kv_cache;
-    metal.set_max_batch_requests(config.scheduler.max_batch_requests);
-    metal.set_speculation(config.scheduler.speculation);
+    let metal = metal_config(config);
     Ok(Engine {
         inner: EngineInner::Metal(metal::MetalBackend::try_new(metal)?),
     })
@@ -64,6 +58,20 @@ fn cuda_config(config: &RuntimeConfig) -> cuda::CudaConfig {
         cuda.planning.output_head = cuda::CudaOutputHeadPolicy::Fp8BlockVectorized;
     }
     cuda
+}
+
+/// The Metal configuration with the shared K/V, scheduling and output-head
+/// choices applied; an 8-bit head runs as MLX 8-bit affine.
+#[cfg(all(feature = "metal", any(not(feature = "cuda"), target_os = "macos")))]
+fn metal_config(config: &RuntimeConfig) -> metal::MetalConfig {
+    let mut metal = config.metal.clone();
+    metal.kv_cache = config.kv_cache;
+    metal.set_max_batch_requests(config.scheduler.max_batch_requests);
+    metal.set_speculation(config.scheduler.speculation);
+    if config.output_head == crate::OutputHeadPrecision::EightBit {
+        metal.output_head = metal::MetalOutputHead::Affine8;
+    }
+    metal
 }
 
 #[cfg(not(any(feature = "cuda", feature = "metal")))]

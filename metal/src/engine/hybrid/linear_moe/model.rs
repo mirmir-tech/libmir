@@ -119,7 +119,7 @@ impl HybridLinearMoeModel {
             cache_step,
             embedding: BoundEmbedding::load(tensors, boundary.embedding, stream)?,
             output: (!decoder.tie_word_embeddings)
-                .then(|| BoundLinear::load(tensors, boundary.output, stream))
+                .then(|| BoundLinear::load_output_head(tensors, boundary.output, stream))
                 .transpose()?,
             final_norm: adjusted_norm(tensors, boundary.final_norm, norm_shift, stream)?,
             rms_norm_eps: decoder.rms_norm_eps.to_string().parse()?,

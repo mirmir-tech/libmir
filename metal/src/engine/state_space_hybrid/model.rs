@@ -55,7 +55,7 @@ impl StateSpaceHybridModel {
             cache_layout: CacheLayout::for_metal(spec),
             cache_step,
             embedding: BoundEmbedding::load(tensors, boundary.embedding, stream)?,
-            output: BoundLinear::load(tensors, boundary.output, stream)?,
+            output: BoundLinear::load_output_head(tensors, boundary.output, stream)?,
             final_norm: NormWeight::load_name(tensors, &boundary.final_norm.source)?,
             epsilon,
         })

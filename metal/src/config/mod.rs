@@ -2,6 +2,7 @@ mod batch;
 mod cache;
 mod diagnostics;
 mod fusion;
+mod output_head;
 
 pub use cache::{DecodeReservation, MetalCacheConfig};
 pub use diagnostics::MetalDiagnosticsConfig;
@@ -12,6 +13,7 @@ pub use diagnostics::{
     RouterPrecision,
 };
 pub use fusion::{FeatureToggle, FusionMode, MetalFusionConfig};
+pub use output_head::MetalOutputHead;
 pub use runtime::tuning::{TuningConfig as MetalTuningConfig, TuningMode as MetalTuningMode};
 
 #[derive(Debug, Clone)]
@@ -22,6 +24,7 @@ pub struct MetalConfig {
     pub fusion: MetalFusionConfig,
     pub kv_cache: runtime::kv::CacheConfig,
     pub tuning: MetalTuningConfig,
+    pub output_head: MetalOutputHead,
     pub(crate) expert_fusion_reserve_bytes: Option<usize>,
     max_batch_requests: usize,
     /// Speculative decoding with a checkpoint's prediction modules; `None`
@@ -38,6 +41,7 @@ impl Default for MetalConfig {
             fusion: MetalFusionConfig::default(),
             kv_cache: runtime::kv::CacheConfig::new(4_096),
             tuning: MetalTuningConfig::default(),
+            output_head: MetalOutputHead::default(),
             expert_fusion_reserve_bytes: None,
             max_batch_requests: runtime::scheduler::SchedulerConfig::default().max_batch_requests,
             speculation: None,
