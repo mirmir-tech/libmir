@@ -1,15 +1,17 @@
-//! Per-expert FP8 projections stacked into one gathered bank (Qwen3.6's
-//! official FP8 release: E4M3 experts with a 128 × 128 grid of multiplier
-//! scales, dynamic activations).
+//! FP8 projections quantized again to MLX's 8-bit affine format (Qwen3.6's
+//! official FP8 release: E4M3 with a 128 × 128 grid of multiplier scales,
+//! dynamic activations).
 //!
-//! The direct FP8 kernel runs one matrix, not a gathered bank, and the
-//! experts dequantized to BF16 would double the checkpoint's memory, so each
-//! expert is dequantized on the device and quantized again to MLX's 8-bit
-//! affine format, which `gather_qmm` reads per routed token: about the FP8
-//! checkpoint's size, with a rounding step far finer than E4M3's own.
+//! The direct FP8 kernel runs one matrix, not a gathered bank, and reads it
+//! once per token, which bounds prefill near a hundred tokens a second;
+//! dequantized to BF16 the weights would double the checkpoint's memory. So
+//! each matrix is dequantized on the device and quantized again to 8-bit
+//! affine, which `qmm` and `gather_qmm` read: about the FP8 checkpoint's
+//! size, with a rounding step far finer than E4M3's own.
 
 use models::weights::{
-    Float8ActivationScale, Float8Format, Float8ScaleMode, TensorBinding, TensorStorage,
+    Float8ActivationScale, Float8Format, Float8ScaleGranularity, Float8ScaleMode, TensorBinding,
+    TensorStorage,
 };
 
 use super::{invalid, matrix_shape, require, scale};
@@ -35,6 +37,33 @@ pub(in crate::engine::binding::projection) fn bankable(binding: &TensorBinding) 
                 && format.activation_scale != Float8ActivationScale::StaticTensor
                 && scale::valid(*format, true)
     )
+}
+
+/// One FP8 projection as 8-bit affine, for the bindings the direct kernel
+/// would otherwise run: E4M3 bank storage, untransformed, whose input
+/// splits into affine groups. Unscaled-activation matrices without a block
+/// grid keep their exact BF16 expansion.
+pub(in crate::engine::binding::projection) fn affine(
+    tensors: &ModelTensors,
+    binding: &TensorBinding,
+    stream: &Stream,
+) -> Result<Option<QuantizedLinear>> {
+    let TensorStorage::Float8 { format, .. } = &binding.storage else {
+        return Ok(None);
+    };
+    let expanded = format.activation_scale == Float8ActivationScale::None
+        && !matches!(format.scale_granularity, Float8ScaleGranularity::BlockGrid { .. });
+    let [_, input] = matrix_shape(binding)?;
+    if expanded
+        || !binding.transforms.is_empty()
+        || !bankable(binding)
+        || !input.is_multiple_of(usize::try_from(GROUP_SIZE)?)
+    {
+        return Ok(None);
+    }
+    let arrays = expert(tensors, binding, stream)?;
+    stream.eval_many(&[&arrays.weight, &arrays.scales, &arrays.biases])?;
+    Ok(Some(QuantizedLinear::from_quantized(arrays, GROUP_SIZE, BITS)))
 }
 
 pub(in crate::engine::binding::projection) fn individual_bank(
@@ -79,7 +108,7 @@ pub(in crate::engine::binding::projection) fn individual_bank(
     ))
 }
 
-/// One expert's E4M3 weight times its scales, quantized to 8-bit affine.
+/// One E4M3 weight times its scales, quantized to 8-bit affine.
 fn expert(
     tensors: &ModelTensors,
     binding: &TensorBinding,

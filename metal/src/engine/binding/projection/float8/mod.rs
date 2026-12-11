@@ -10,7 +10,7 @@ mod activation;
 mod bank;
 mod embedding;
 mod scale;
-pub(super) use bank::individual_bank;
+pub(super) use bank::{affine, individual_bank};
 pub(super) use embedding::{Float8Embedding, embedding};
 
 #[derive(Debug)]
