@@ -20,7 +20,7 @@ mod telemetry;
 /// carries, and the plans each backend admits.
 pub use architecture;
 pub use cancellation::CancellationToken;
-pub use config::{MemoryRuntimeConfig, RuntimeConfig, VisionRuntimeConfig};
+pub use config::{MemoryRuntimeConfig, OutputHeadPrecision, RuntimeConfig, VisionRuntimeConfig};
 pub use embedding::{EmbeddingOutput, EmbeddingRequest};
 pub use engine::Engine;
 pub use error::{Error, ResponseFormatError, Result, ToolCallError};

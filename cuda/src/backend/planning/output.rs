@@ -69,7 +69,10 @@ impl CudaExecutionPlanner {
                 source: PlanSource::Heuristic,
             });
         }
-        let fp8 = experimental && self.hardware().compute_capability().0 >= 12;
+        // The block-scaled 8-bit head is validated for every geometry and is
+        // what a deployment opts into; the other FP8 heads stay experimental.
+        let fp8 = (experimental || policy.output_head == CudaOutputHeadPolicy::Fp8BlockVectorized)
+            && self.hardware().compute_capability().0 >= 12;
         Ok(
             if fp8
                 && !matches!(

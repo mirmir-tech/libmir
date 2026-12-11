@@ -39,7 +39,7 @@ use crate::{
     CudaAffineGatedFullAttentionState, CudaAttentionHybridLayer, CudaBackend, CudaGatedDeltaState,
     CudaLatentAttentionLayer, CudaMamba2HybridLayer, CudaMamba2State, CudaTensor, CudaTensorSet,
     DecodeAttentionBf16, LatentAttentionState, PagedKvCache, Result,
-    backend::linear::CheckpointProjectionWeight,
+    backend::{linear::CheckpointProjectionWeight, output::BlockScaledOutputHead},
 };
 
 #[derive(Clone, Debug)]
@@ -68,6 +68,8 @@ pub struct CudaSharedRoutedModelTemplate {
     embedding: CheckpointProjectionWeight,
     final_norm: CudaTensor,
     output: CheckpointProjectionWeight,
+    /// The opted-in 8-bit copy of a BF16 output head.
+    output_block: Option<BlockScaledOutputHead>,
     layers: Vec<SharedRoutedLayerTemplate>,
     /// The multi-token prediction module, loaded for speculative decoding.
     prediction: Option<PredictionTemplate>,
@@ -114,6 +116,7 @@ impl CudaSharedRoutedModelTemplate {
             CheckpointProjectionWeight::load_binding_prepared(backend, tensors, boundary.output)?
         };
         output.affine_format(1, decoder.hidden_size, decoder.vocab_size)?;
+        let output_block = boundary::opted_in_head(backend, &output, decoder)?;
         let final_norm = required_norm(tensors, &boundary.final_norm.source, decoder.hidden_size)?;
         let (norm_shift, layers, prediction) = match composition {
             load::SharedRoutedComposition::StateSpaceHybrid => {
@@ -188,6 +191,7 @@ impl CudaSharedRoutedModelTemplate {
             embedding,
             final_norm,
             output,
+            output_block,
             layers,
             prediction,
             cache,

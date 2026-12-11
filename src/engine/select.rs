@@ -7,7 +7,7 @@ use crate::{Result, RuntimeConfig};
 pub(super) fn engine(config: &RuntimeConfig) -> Result<Engine> {
     Ok(Engine {
         inner: EngineInner::Cuda(cuda::CudaEngine::new_with_scheduler(
-            config.cuda.clone(),
+            cuda_config(config),
             config.kv_cache,
             config.scheduler.clone(),
         )?),
@@ -48,11 +48,22 @@ pub(super) fn engine(config: &RuntimeConfig) -> Result<Engine> {
 pub(super) fn engine(config: &RuntimeConfig) -> Result<Engine> {
     Ok(Engine {
         inner: EngineInner::Cuda(cuda::CudaEngine::new_with_scheduler(
-            config.cuda.clone(),
+            cuda_config(config),
             config.kv_cache,
             config.scheduler.clone(),
         )?),
     })
+}
+
+/// The CUDA configuration with the backend-neutral output-head choice
+/// applied; an 8-bit head runs as block-scaled E4M3 with BF16 activations.
+#[cfg(all(feature = "cuda", not(all(feature = "metal", target_os = "macos"))))]
+fn cuda_config(config: &RuntimeConfig) -> cuda::CudaConfig {
+    let mut cuda = config.cuda.clone();
+    if config.output_head == crate::OutputHeadPrecision::EightBit {
+        cuda.planning.output_head = cuda::CudaOutputHeadPolicy::Fp8BlockVectorized;
+    }
+    cuda
 }
 
 #[cfg(not(any(feature = "cuda", feature = "metal")))]

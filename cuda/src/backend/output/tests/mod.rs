@@ -5,6 +5,7 @@ use crate::{
     kernels::{Fp8OutputKernels, Fp8OutputSpec},
 };
 
+mod batch;
 mod block;
 
 #[test]
