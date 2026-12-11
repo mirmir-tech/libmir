@@ -86,9 +86,10 @@ impl BoundLinear {
             TensorStorage::BitsAndBytes4Bit { .. } => {
                 bitsandbytes::linear(tensors, binding).map(Self::BitsAndBytes4Bit)
             },
-            TensorStorage::Float8 { .. } => {
-                float8::linear(tensors, binding, stream).map(Self::Float8)
-            },
+            TensorStorage::Float8 { .. } => float8::affine(tensors, binding, stream)?.map_or_else(
+                || float8::linear(tensors, binding, stream).map(Self::Float8),
+                |linear| Ok(Self::Affine(linear)),
+            ),
             TensorStorage::BlockQuantized { format, .. } if format.is_mxfp4() => {
                 mxfp4::linear(tensors, binding, stream).map(Self::MxFp4)
             },
