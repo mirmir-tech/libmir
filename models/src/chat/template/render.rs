@@ -58,7 +58,8 @@ fn render_once(
     environment.add_function("strftime_now", strftime_now);
     environment.add_function("raise_exception", raise_exception);
     environment.add_test("iterable", is_iterable);
-    environment.add_template("chat", body)?;
+    let body = super::generation::untag(body);
+    environment.add_template("chat", &body)?;
     let template = environment.get_template("chat")?;
     let undeclared = template.undeclared_variables(false);
     // A switch is a template input when the template reads it without

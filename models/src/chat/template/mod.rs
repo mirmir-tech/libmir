@@ -1,6 +1,7 @@
 mod clock;
 mod config;
 mod fallback;
+mod generation;
 mod protocol;
 mod reasoning;
 mod render;

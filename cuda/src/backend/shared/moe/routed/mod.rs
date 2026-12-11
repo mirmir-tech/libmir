@@ -36,6 +36,10 @@ pub(super) enum SharedRoutedExecution {
         router: BoundRouter,
         experts: Box<crate::backend::linear::MxFp8GatheredMoeBf16>,
     },
+    Float8 {
+        router: BoundRouter,
+        experts: Box<crate::backend::linear::Float8GatheredMoeBf16>,
+    },
     NvFp4(Box<nvfp4::NvFp4RoutedExecution>),
     Ggml(Box<ggml::GgmlRoutedExecution>),
 }
@@ -92,6 +96,9 @@ impl SharedRoutedExecution {
             },
             RoutedSharedMoeWeights::MxFp8(experts) => {
                 mxfp::mxfp8(backend, config, weights, experts, tokens)
+            },
+            RoutedSharedMoeWeights::Float8(experts) => {
+                mxfp::float8(backend, config, weights, experts, tokens)
             },
             RoutedSharedMoeWeights::Ggml(_) => {
                 ggml::GgmlRoutedExecution::new(backend, config, weights, tokens)
@@ -157,6 +164,16 @@ impl SharedRoutedExecution {
                 )
             },
             (Self::MxFp8 { router, experts }, RoutedSharedMoeWeights::MxFp8(expert_weights)) => {
+                let selection = router.route(backend, input)?;
+                experts.execute(
+                    input,
+                    selection.indices,
+                    selection.weights,
+                    expert_weights,
+                    &mut scratch.routed_output,
+                )
+            },
+            (Self::Float8 { router, experts }, RoutedSharedMoeWeights::Float8(expert_weights)) => {
                 let selection = router.route(backend, input)?;
                 experts.execute(
                     input,

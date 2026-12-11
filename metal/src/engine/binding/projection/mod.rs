@@ -1,9 +1,9 @@
-use architecture::metal::IndividualBank;
 use models::weights::{AffineStorageDType, BindingTransform, TensorBinding, TensorStorage};
 
 use crate::engine::{
     Array, DenseLinear, Error, ModelTensors, QuantizedLinear, Result, Stream, linear::GptqLinear,
 };
+mod bank;
 mod bitsandbytes;
 mod dense;
 mod embedding;
@@ -41,41 +41,6 @@ pub(in crate::engine) enum BoundLinear {
     Ggml(GgmlLinear),
 }
 impl BoundLinear {
-    /// An expert bank stacked from per-expert projections: dense, NVFP4 or
-    /// compressed-tensors packed integers.
-    pub(in crate::engine) fn load_individual_bank(
-        tensors: &ModelTensors,
-        bindings: &[&TensorBinding],
-        stream: &Stream,
-    ) -> Result<Self> {
-        // The bank admission checks for the layout is the one built here.
-        match IndividualBank::of(bindings) {
-            Some(IndividualBank::Dense) => {
-                dense::individual_bank(tensors, bindings, stream).map(Self::Dense)
-            },
-            Some(IndividualBank::PackedInteger) => {
-                packed_integer::individual_bank(tensors, bindings, stream).map(Self::Affine)
-            },
-            Some(IndividualBank::NvFp4) => {
-                nvfp4::individual_bank(tensors, bindings, stream).map(Self::NvFp4)
-            },
-            None => Err(Error::InvalidQuantization(format!(
-                "per-expert projections from {} stack into no Metal expert bank",
-                bindings.first().map_or("an empty bank", |binding| binding.source.as_str())
-            ))),
-        }
-    }
-
-    /// A gathered MXFP4 expert bank; see [`MxFp4Linear::bank`].
-    pub(in crate::engine) fn mxfp4_bank(
-        blocks: &Array,
-        scales: Array,
-        bias: Array,
-        stream: &Stream,
-    ) -> Result<Self> {
-        MxFp4Linear::bank(blocks, scales, bias, stream).map(Self::MxFp4)
-    }
-
     pub(in crate::engine) fn load(
         tensors: &ModelTensors,
         binding: &TensorBinding,
@@ -121,9 +86,10 @@ impl BoundLinear {
             TensorStorage::BitsAndBytes4Bit { .. } => {
                 bitsandbytes::linear(tensors, binding).map(Self::BitsAndBytes4Bit)
             },
-            TensorStorage::Float8 { .. } => {
-                float8::linear(tensors, binding, stream).map(Self::Float8)
-            },
+            TensorStorage::Float8 { .. } => float8::affine(tensors, binding, stream)?.map_or_else(
+                || float8::linear(tensors, binding, stream).map(Self::Float8),
+                |linear| Ok(Self::Affine(linear)),
+            ),
             TensorStorage::BlockQuantized { format, .. } if format.is_mxfp4() => {
                 mxfp4::linear(tensors, binding, stream).map(Self::MxFp4)
             },

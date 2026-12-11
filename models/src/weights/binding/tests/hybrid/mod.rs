@@ -7,6 +7,7 @@ use super::*;
 mod dense_mixed;
 mod individual;
 mod moe;
+mod prediction;
 
 const HIDDEN: usize = 32;
 const GROUP: usize = 16;

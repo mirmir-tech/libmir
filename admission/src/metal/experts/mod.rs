@@ -3,8 +3,9 @@
 //! checkpoint is admitted only in a layout its runtime's loader reads.
 
 use models::weights::{
-    BlockQuantization, ExpertProjectionRole, HybridMoeExpertBindings, RoutedExpertBindings,
-    TensorBinding, TensorStorage,
+    BlockQuantization, ExpertProjectionRole, Float8ActivationScale, Float8Format,
+    Float8ParameterDType, Float8Quantization, Float8ScaleGranularity, Float8ScaleMode,
+    HybridMoeExpertBindings, RoutedExpertBindings, TensorBinding, TensorStorage,
 };
 
 use super::MetalDecoderRuntime;
@@ -19,6 +20,10 @@ pub enum IndividualBank {
     NvFp4,
     /// Compressed-tensors packed integers, stacked for MLX's `gather_qmm`.
     PackedInteger,
+    /// E4M3 with multiplier scales and no static activation scale or bias,
+    /// quantized again to 8-bit affine for MLX's `gather_qmm` (Qwen3.6's
+    /// FP8 release).
+    Float8,
 }
 
 impl IndividualBank {
@@ -32,11 +37,30 @@ impl IndividualBank {
                 Some(Self::NvFp4)
             },
             TensorStorage::PackedInteger { .. } => Some(Self::PackedInteger),
+            TensorStorage::Float8 {
+                format,
+                scale: Some(_),
+                input_scale: None,
+                bias: None,
+            } if float8_bankable(*format) => Some(Self::Float8),
             _ => None,
         };
         let first = kind(bindings.first()?)?;
         bindings.iter().all(|binding| kind(binding) == Some(first)).then_some(first)
     }
+}
+
+/// E4M3 weights scaled by a multiplier per tensor, channel or block, with
+/// activations left unscaled or scaled dynamically.
+fn float8_bankable(format: Float8Quantization) -> bool {
+    format.format == Float8Format::E4M3
+        && format.scale_mode == Float8ScaleMode::Multiplier
+        && format.activation_scale != Float8ActivationScale::StaticTensor
+        && !matches!(format.scale_granularity, Float8ScaleGranularity::None)
+        && matches!(
+            format.scale_dtype,
+            Some(Float8ParameterDType::BF16 | Float8ParameterDType::F32)
+        )
 }
 
 /// The loader a runtime reads its routed experts with.

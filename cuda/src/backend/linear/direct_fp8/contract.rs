@@ -13,7 +13,7 @@ pub(super) fn execution_contract(
     format: Float8Quantization,
     input: usize,
     output: usize,
-) -> Result<(DirectFp8Format, DirectFp8Scale, bool, DirectFp8Activation)> {
+) -> Result<(DirectFp8Format, DirectFp8Scale, DirectFp8Activation)> {
     let value_format = match format.format {
         Float8Format::E4M3 => DirectFp8Format::E4M3,
         Float8Format::E5M2 => DirectFp8Format::E5M2,
@@ -22,7 +22,7 @@ pub(super) fn execution_contract(
         && format.scale_granularity == Float8ScaleGranularity::None
         && format.scale_dtype.is_none();
     if identity {
-        return activation_contract(name, value_format, DirectFp8Scale::Tensor, false, format);
+        return activation_contract(name, value_format, DirectFp8Scale::Tensor, format);
     }
     if format.scale_mode == Float8ScaleMode::None
         || format.scale_granularity == Float8ScaleGranularity::None
@@ -33,7 +33,6 @@ pub(super) fn execution_contract(
     {
         return Err(unsupported(name, "has an incomplete scale contract"));
     }
-    let inverse = format.scale_mode == Float8ScaleMode::InverseMultiplier;
     let scale = match format.scale_granularity {
         Float8ScaleGranularity::Tensor => DirectFp8Scale::Tensor,
         Float8ScaleGranularity::OutputChannel => DirectFp8Scale::OutputChannel,
@@ -53,7 +52,7 @@ pub(super) fn execution_contract(
         )?,
         Float8ScaleGranularity::None => unreachable!("validated above"),
     };
-    activation_contract(name, value_format, scale, inverse, format)
+    activation_contract(name, value_format, scale, format)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -99,9 +98,8 @@ fn activation_contract(
     name: &str,
     value_format: DirectFp8Format,
     scale: DirectFp8Scale,
-    inverse: bool,
     format: Float8Quantization,
-) -> Result<(DirectFp8Format, DirectFp8Scale, bool, DirectFp8Activation)> {
+) -> Result<(DirectFp8Format, DirectFp8Scale, DirectFp8Activation)> {
     let activation = match format.activation_scale {
         Float8ActivationScale::None => DirectFp8Activation::Bf16,
         Float8ActivationScale::DynamicToken if value_format == DirectFp8Format::E4M3 => {
@@ -127,7 +125,7 @@ fn activation_contract(
             ));
         },
     };
-    Ok((value_format, scale, inverse, activation))
+    Ok((value_format, scale, activation))
 }
 
 pub(super) fn unsupported(name: &str, requirement: &str) -> Error {

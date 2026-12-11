@@ -22,18 +22,17 @@ pub(super) fn metal(format: Float8Quantization) -> (EncodingKind, AdmissionStatu
         && format.scale_mode == Float8ScaleMode::None
         && format.scale_granularity == Float8ScaleGranularity::None
         && format.scale_dtype.is_none();
-    let explicit_scale = matches!(
-        format.scale_mode,
-        Float8ScaleMode::Multiplier | Float8ScaleMode::InverseMultiplier
-    ) && matches!(
-        format.scale_granularity,
-        Float8ScaleGranularity::Tensor
-            | Float8ScaleGranularity::OutputChannel
-            | Float8ScaleGranularity::BlockGrid { .. }
-    ) && matches!(
-        format.scale_dtype,
-        Some(Float8ParameterDType::BF16 | Float8ParameterDType::F32)
-    );
+    let explicit_scale = format.scale_mode == Float8ScaleMode::Multiplier
+        && matches!(
+            format.scale_granularity,
+            Float8ScaleGranularity::Tensor
+                | Float8ScaleGranularity::OutputChannel
+                | Float8ScaleGranularity::BlockGrid { .. }
+        )
+        && matches!(
+            format.scale_dtype,
+            Some(Float8ParameterDType::BF16 | Float8ParameterDType::F32)
+        );
     let admitted = activation && (identity_scale || explicit_scale);
     (
         EncodingKind::Float8,
@@ -60,18 +59,17 @@ pub(super) fn cuda(format: Float8Quantization) -> (EncodingKind, AdmissionStatus
         && format.scale_mode == Float8ScaleMode::None
         && format.scale_granularity == Float8ScaleGranularity::None
         && format.scale_dtype.is_none();
-    let explicit_scale = matches!(
-        format.scale_mode,
-        Float8ScaleMode::Multiplier | Float8ScaleMode::InverseMultiplier
-    ) && matches!(
-        format.scale_granularity,
-        Float8ScaleGranularity::Tensor
-            | Float8ScaleGranularity::OutputChannel
-            | Float8ScaleGranularity::BlockGrid { .. }
-    ) && matches!(
-        format.scale_dtype,
-        Some(Float8ParameterDType::BF16 | Float8ParameterDType::F32)
-    );
+    let explicit_scale = format.scale_mode == Float8ScaleMode::Multiplier
+        && matches!(
+            format.scale_granularity,
+            Float8ScaleGranularity::Tensor
+                | Float8ScaleGranularity::OutputChannel
+                | Float8ScaleGranularity::BlockGrid { .. }
+        )
+        && matches!(
+            format.scale_dtype,
+            Some(Float8ParameterDType::BF16 | Float8ParameterDType::F32)
+        );
     let activation_scale = format.activation_scale != Float8ActivationScale::StaticTensor
         || (matches!(
             format.input_scale_dtype,

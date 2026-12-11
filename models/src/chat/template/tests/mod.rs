@@ -1,4 +1,5 @@
 mod controls;
+mod generation;
 mod reasoning;
 mod rerank;
 mod system;

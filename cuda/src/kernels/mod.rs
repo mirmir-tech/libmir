@@ -20,6 +20,7 @@ mod embedding;
 mod encoder;
 #[cfg(feature = "diagnostics")]
 mod fingerprint;
+mod float8_experts;
 mod gated_attention;
 mod gated_delta;
 mod geometry;
@@ -87,6 +88,9 @@ pub use encoder::{
 };
 #[cfg(feature = "diagnostics")]
 pub(crate) use fingerprint::ActivationFingerprint;
+pub use float8_experts::{
+    Float8ExpertOperands, Float8ExpertSpec, Float8GatheredExperts, Float8ScaleBlock,
+};
 pub use gated_attention::GatedAttentionSplit;
 pub use gated_delta::{
     GatedDeltaAlphaBeta, GatedDeltaAlphaBetaSplit, GatedDeltaBatchConvolution,

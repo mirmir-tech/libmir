@@ -1,6 +1,7 @@
 use models::weights::{
-    BlockQuantization, ExpertProjectionRole, LayerSlot, LayerTensorRole, RoutedExpertBindings,
-    TensorBinding, TensorPacking, TensorStorage,
+    BlockQuantization, ExpertProjectionRole, Float8ActivationScale, Float8Format,
+    Float8ParameterDType, Float8Quantization, Float8ScaleGranularity, Float8ScaleMode, LayerSlot,
+    LayerTensorRole, RoutedExpertBindings, TensorBinding, TensorPacking, TensorStorage,
 };
 
 use super::{IndividualBank, RoutedExpertLoader};
@@ -21,6 +22,29 @@ fn nvfp4() -> TensorStorage {
         input_scale: None,
         bias: None,
         packing: TensorPacking::Separate,
+    }
+}
+
+/// Qwen3.6's official FP8 experts: E4M3 with a BF16 grid of 128 × 128
+/// multiplier blocks and dynamic activations.
+fn float8(activation_scale: Float8ActivationScale) -> TensorStorage {
+    TensorStorage::Float8 {
+        format: Float8Quantization {
+            format: Float8Format::E4M3,
+            scale_mode: Float8ScaleMode::Multiplier,
+            scale_granularity: Float8ScaleGranularity::BlockGrid {
+                output_groups: 1,
+                input_groups: 1,
+                output_block_size: Some(128),
+                input_block_size: Some(128),
+            },
+            scale_dtype: Some(Float8ParameterDType::BF16),
+            activation_scale,
+            input_scale_dtype: None,
+        },
+        scale: Some("weight_scale_inv".into()),
+        input_scale: None,
+        bias: None,
     }
 }
 
@@ -53,8 +77,8 @@ fn experts(tensors: &[TensorBinding]) -> RoutedExpertBindings<'_> {
     RoutedExpertBindings::Individual { tensors, layer: LayerSlot::Decoder(0) }
 }
 
-/// Per-expert banks stack dense, NVFP4 and packed-integer storage, each
-/// bank in one storage.
+/// Per-expert banks stack dense, NVFP4, packed-integer and dynamic E4M3
+/// storage, each bank in one storage.
 #[test]
 fn an_individual_bank_is_one_storage() {
     let bank = |tensors: &[TensorBinding]| {
@@ -70,6 +94,11 @@ fn an_individual_bank_is_one_storage() {
         })),
         None
     );
+    let dynamic = float8(Float8ActivationScale::DynamicToken);
+    assert_eq!(bank(&individual(&|_| dynamic.clone())), Some(IndividualBank::Float8));
+    // A static activation scale would be dropped by the affine bank.
+    let fixed = float8(Float8ActivationScale::StaticTensor);
+    assert_eq!(bank(&individual(&|_| fixed.clone())), None);
     assert_eq!(IndividualBank::of(&[]), None);
 }
 
