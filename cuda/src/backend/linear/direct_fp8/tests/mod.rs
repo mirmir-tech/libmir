@@ -7,6 +7,10 @@ use super::{DirectFp8Activation, DirectFp8Format, DirectFp8Scale, Result, execut
 
 #[cfg(target_os = "linux")]
 mod autotune;
+#[cfg(target_os = "linux")]
+mod blockwise;
+#[cfg(target_os = "linux")]
+mod decode;
 
 #[test]
 fn maps_only_unambiguous_direct_fp8_scale_contracts() -> Result<()> {

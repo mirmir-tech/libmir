@@ -1,11 +1,15 @@
-use mircuda::{DeviceBuffer, bf16};
+use mircuda::{DeviceBuffer, Stream, bf16};
+use models::layout::DecoderConfig;
 
 use crate::{
     AffineQuantizedEmbedding, Bf16Embedding, CudaBackend, DenseRole, Error, GgmlEmbeddingLookup,
     MxFp4EmbeddingLookup, Result,
-    backend::linear::{
-        CheckpointProjection, CheckpointProjectionWeight, CompressedInt8Embedding,
-        packed_integer_embedding,
+    backend::{
+        linear::{
+            CheckpointProjection, CheckpointProjectionWeight, CompressedInt8Embedding,
+            packed_integer_embedding,
+        },
+        output::{BlockScaledOutputHead, BlockScaledOutputProjection},
     },
 };
 
@@ -31,10 +35,18 @@ pub(super) enum SharedRoutedEmbedding {
 
 #[derive(Debug)]
 pub(super) struct SharedRoutedOutputHead {
-    operation: CheckpointProjection,
+    operation: HeadOperation,
+    stream: Stream,
     tokens: usize,
     hidden: usize,
     vocab: usize,
+}
+
+/// The checkpoint's projection, or the opted-in 8-bit head for few rows.
+#[derive(Debug)]
+enum HeadOperation {
+    Checkpoint(Box<CheckpointProjection>),
+    Block(BlockScaledOutputProjection),
 }
 
 impl SharedRoutedEmbedding {
@@ -125,17 +137,23 @@ impl SharedRoutedOutputHead {
         tokens: usize,
         hidden: usize,
         vocab: usize,
-        weight: &CheckpointProjectionWeight,
+        (weight, block): (&CheckpointProjectionWeight, Option<&BlockScaledOutputHead>),
     ) -> Result<Self> {
-        Ok(Self {
-            operation: CheckpointProjection::new(
+        let block = block.map(|head| head.prepare(backend, tokens)).transpose()?.flatten();
+        let operation = match block {
+            Some(block) => HeadOperation::Block(block),
+            None => HeadOperation::Checkpoint(Box::new(CheckpointProjection::new(
                 backend,
                 tokens,
                 hidden,
                 vocab,
                 DenseRole::OutputHead,
                 weight,
-            )?,
+            )?)),
+        };
+        Ok(Self {
+            operation,
+            stream: backend.inner.stream.clone(),
             tokens,
             hidden,
             vocab,
@@ -150,7 +168,10 @@ impl SharedRoutedOutputHead {
         if input.len() != self.tokens * self.hidden || output.len() != self.tokens * self.vocab {
             return Err(Error::InvalidDecoderKernel("shared-routed output-head buffer mismatch"));
         }
-        self.operation.execute(input, output)
+        match &mut self.operation {
+            HeadOperation::Checkpoint(operation) => operation.execute(input, output),
+            HeadOperation::Block(operation) => operation.execute(&self.stream, input, output),
+        }
     }
 }
 
@@ -170,7 +191,24 @@ impl super::CudaSharedRoutedModelTemplate {
             tokens,
             self.decoder.hidden_size,
             self.decoder.vocab_size,
-            &self.output,
+            (&self.output, self.output_block.as_ref()),
         )
+    }
+}
+
+/// The opted-in 8-bit copy of a BF16 output head.
+pub(super) fn opted_in_head(
+    backend: &CudaBackend,
+    output: &CheckpointProjectionWeight,
+    decoder: &DecoderConfig,
+) -> Result<Option<BlockScaledOutputHead>> {
+    match output {
+        CheckpointProjectionWeight::Dense(source) => BlockScaledOutputHead::opted_in(
+            backend,
+            source,
+            decoder.hidden_size,
+            decoder.vocab_size,
+        ),
+        _ => Ok(None),
     }
 }

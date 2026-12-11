@@ -12,6 +12,7 @@ mod fusion;
 mod ggml;
 mod gptq;
 mod graph;
+mod head;
 mod mxfp4;
 mod mxfp8;
 mod nvfp4;

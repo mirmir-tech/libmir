@@ -10,8 +10,11 @@ use mircuda::{
 use super::geometry::{narrow, product, require};
 use crate::{Error, Result};
 
+mod quantize;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
+
+pub use quantize::{FLOAT8_ACTIVATION_GROUP, Float8ExpertActivations, Float8Rows};
 
 cuda_export!(GatheredKernel = "libmir_cuda_float8_experts_gathered_bf16"(
     input: &DeviceBuffer<bf16>, weight: &DeviceBuffer<u8>, scales: &DeviceBuffer<f32>,

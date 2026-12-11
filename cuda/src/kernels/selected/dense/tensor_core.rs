@@ -1,6 +1,6 @@
 use mircuda::{DeviceBuffer, LaunchConfig, Module, Stream, TypedKernel, bf16, cuda_export};
 
-use super::{SelectedDenseDispatch, SelectedDenseMoe, SelectedDenseReduceLaunch};
+use super::{SelectedDenseDispatch, SelectedDenseMoe};
 use crate::{
     Result,
     kernels::geometry::{narrow, product, require},
@@ -141,26 +141,23 @@ impl SelectedDenseMoe {
         stream: &Stream,
         input: &DeviceBuffer<bf16>,
         dispatch: &SelectedDenseDispatch<'_>,
-        launch: &mut SelectedDenseReduceLaunch<'_>,
+        routing: &DeviceBuffer<bf16>,
+        output: &mut DeviceBuffer<bf16>,
     ) -> Result<()> {
         let spec = self.spec();
         let routes = product(spec.tokens, spec.selected_count)?;
         require("dense compact projected", product(routes, spec.input_features)?, input.len())?;
         require("dense compact rows", routes, dispatch.rows.len())?;
-        require("dense compact routing", routes, launch.routing.len())?;
-        require(
-            "dense compact output",
-            product(spec.tokens, spec.input_features)?,
-            launch.output.len(),
-        )?;
+        require("dense compact routing", routes, routing.len())?;
+        require("dense compact output", product(spec.tokens, spec.input_features)?, output.len())?;
         Ok(self.tensor_core.route.launch(
             stream,
             super::launch::finalize(spec)?,
             (
                 input,
                 &*dispatch.rows,
-                launch.routing,
-                &mut *launch.output,
+                routing,
+                output,
                 narrow(spec.input_features)?,
                 narrow(spec.selected_count)?,
             ),

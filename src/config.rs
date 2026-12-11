@@ -21,6 +21,8 @@ pub struct RuntimeConfig {
     pub vision: VisionRuntimeConfig,
     /// Accelerator-memory headroom retained outside model residency.
     pub memory: MemoryRuntimeConfig,
+    /// Storage of the output projection (`lm_head`) while generating.
+    pub output_head: OutputHeadPrecision,
     #[cfg(feature = "cuda")]
     /// CUDA backend configuration.
     pub cuda: CudaConfig,
@@ -37,11 +39,45 @@ impl Default for RuntimeConfig {
             scheduler: SchedulerConfig::default(),
             vision: VisionRuntimeConfig::default(),
             memory: MemoryRuntimeConfig::default(),
+            output_head: OutputHeadPrecision::default(),
             #[cfg(feature = "cuda")]
             cuda: CudaConfig::default(),
             #[cfg(feature = "metal")]
             metal: MetalConfig::default(),
         }
+    }
+}
+
+/// Storage of the output projection (`lm_head`), which every decode step
+/// reads whole: for a large vocabulary it is one of the biggest matrices of
+/// the model.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum OutputHeadPrecision {
+    /// Run the head as the checkpoint stores it.
+    #[default]
+    #[serde(rename = "checkpoint")]
+    Checkpoint,
+    /// Quantize a 16-bit head to 8 bits per weight on load: half the bytes
+    /// each decode step reads, at a small cost in logit accuracy against the
+    /// published release.
+    #[serde(rename = "8bit")]
+    EightBit,
+}
+
+impl OutputHeadPrecision {
+    /// Stable configuration spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Checkpoint => "checkpoint",
+            Self::EightBit => "8bit",
+        }
+    }
+}
+
+impl std::fmt::Display for OutputHeadPrecision {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

@@ -73,8 +73,8 @@ pub use decision::{
 pub use decoder::{NormFormula, RmsNorm, RmsNormUnit, Rope, RopeSpec};
 pub(crate) use dense_cast::DenseCast;
 pub(crate) use direct_fp8::{
-    DirectE5M2WeightOnlyTensorCoreLinear, DirectFp8CachedLinear, DirectFp8CublasLtLinear,
-    DirectFp8TensorCoreLinear,
+    DirectE5M2WeightOnlyTensorCoreLinear, DirectFp8BlockScales, DirectFp8BlockVector,
+    DirectFp8CachedLinear, DirectFp8CublasLtLinear, DirectFp8TensorCoreLinear,
 };
 pub use direct_fp8::{
     DirectFp8Activation, DirectFp8Embedding, DirectFp8EmbeddingBatch, DirectFp8EmbeddingSpec,
@@ -89,7 +89,8 @@ pub use encoder::{
 #[cfg(feature = "diagnostics")]
 pub(crate) use fingerprint::ActivationFingerprint;
 pub use float8_experts::{
-    Float8ExpertOperands, Float8ExpertSpec, Float8GatheredExperts, Float8ScaleBlock,
+    FLOAT8_ACTIVATION_GROUP, Float8ExpertActivations, Float8ExpertOperands, Float8ExpertSpec,
+    Float8GatheredExperts, Float8Rows, Float8ScaleBlock,
 };
 pub use gated_attention::GatedAttentionSplit;
 pub use gated_delta::{

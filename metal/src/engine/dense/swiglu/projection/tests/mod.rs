@@ -18,6 +18,7 @@ mod gptq;
 mod mxfp4;
 mod mxfp8;
 mod nvfp4;
+mod output_head;
 mod packed_integer;
 
 #[test]

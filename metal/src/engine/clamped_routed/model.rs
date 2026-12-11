@@ -78,7 +78,7 @@ impl ClampedRoutedModel {
             final_norm_eps: spec.final_norm.epsilon.to_string().parse()?,
             embedding: BoundEmbedding::load(tensors, boundary.embedding, stream)?,
             final_norm: NormWeight::load_name(tensors, &boundary.final_norm.source)?,
-            output: BoundLinear::load(tensors, boundary.output, stream)?,
+            output: BoundLinear::load_output_head(tensors, boundary.output, stream)?,
         })
     }
 

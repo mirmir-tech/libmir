@@ -77,6 +77,24 @@ fn auto_selects_validated_refinement_and_gates_experiments() -> Result<()> {
     ] {
         assert_execution(request, policy, execution)?;
     }
+    // A deployment may opt into the block-scaled 8-bit head alone.
+    for (policy, execution) in [
+        (
+            CudaOutputHeadPolicy::Fp8BlockVectorized,
+            OutputHeadExecution::Fp8BlockVectorized,
+        ),
+        (CudaOutputHeadPolicy::Fp8BlockRefined, OutputHeadExecution::Bf16),
+        (CudaOutputHeadPolicy::Fp8Blockwise, OutputHeadExecution::Bf16),
+    ] {
+        let planning = CudaPlanningPolicy {
+            output_head: policy,
+            ..CudaPlanningPolicy::default()
+        };
+        assert_eq!(
+            planner_with_policy(12, planning)?.plan_output_head(request)?.execution(),
+            execution
+        );
+    }
     let selected = experimental(CudaOutputHeadPolicy::Fp8Blockwise);
     assert_eq!(
         planner_with_policy(11, selected)?.plan_output_head(request)?.execution(),

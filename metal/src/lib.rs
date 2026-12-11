@@ -8,7 +8,7 @@ pub use admission::{MetalArchitecture, admit_architecture};
 pub use config::{
     DecodeReservation, DenseBatchMode, DenseHistoryMode, FeatureToggle, FusionMode,
     MetalBatchConfig, MetalCacheConfig, MetalConfig, MetalDiagnosticsConfig, MetalFusionConfig,
-    MetalTuningConfig, MetalTuningMode,
+    MetalOutputHead, MetalTuningConfig, MetalTuningMode,
 };
 use mirtal::memory::SparseBuffer;
 pub use native::{

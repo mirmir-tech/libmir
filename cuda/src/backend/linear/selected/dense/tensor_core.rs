@@ -3,7 +3,7 @@ use mircuda::{DeviceBuffer, Stream, VariableGroupedBf16Plan, VariableGroupedBf16
 use super::super::super::CudaBackend;
 use crate::{
     Result,
-    kernels::{SelectedDenseDispatch, SelectedDenseMoe, SelectedDenseReduceLaunch},
+    kernels::{SelectedDenseDispatch, SelectedDenseMoe},
 };
 
 #[derive(Debug)]
@@ -49,14 +49,12 @@ impl TensorCoreScratch {
         operation: &SelectedDenseMoe,
         stream: &Stream,
         input: &DeviceBuffer<bf16>,
-        selected: &DeviceBuffer<u32>,
         routing: &DeviceBuffer<bf16>,
         gate_up_weight: &DeviceBuffer<bf16>,
         gate_up_bias: &DeviceBuffer<bf16>,
         down_weight: &DeviceBuffer<bf16>,
         down_bias: &DeviceBuffer<bf16>,
         intermediate: &mut DeviceBuffer<bf16>,
-        partial: &mut DeviceBuffer<f32>,
         output: &mut DeviceBuffer<bf16>,
         dispatch: &SelectedDenseDispatch<'_>,
     ) -> Result<()> {
@@ -108,20 +106,7 @@ impl TensorCoreScratch {
                 0.0
             },
         )?;
-        operation.route_compact(
-            stream,
-            &self.compact_hidden,
-            dispatch,
-            &mut SelectedDenseReduceLaunch {
-                input: intermediate,
-                selected,
-                routing,
-                weight: down_weight,
-                bias: down_bias,
-                partial,
-                output,
-            },
-        )
+        operation.route_compact(stream, &self.compact_hidden, dispatch, routing, output)
     }
 }
 
