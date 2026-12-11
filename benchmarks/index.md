@@ -21,6 +21,7 @@ All systems are exercised through their OpenAI-compatible API with
 | Gemma 4 26B-A4B context depth | 0 / 4,096 / 8,192 / 16,384 / 32,768 |
 | GPT-OSS-20B context depth | 0 / 4,096 / 8,192 / 16,384 / 32,768 / 65,535 / 100,000 |
 | Kimi Linear 48B-A3B context depth | 0 / 4,096 / 8,192 / 16,384 / 32,768 / 65,535 / 100,000 |
+| Qwen3.6-35B-A3B FP8 | Depth 0 / 8,192 at concurrency 1 / 4 |
 | Cache | Prefix caching enabled |
 | Latency | API mode |
 | Repetitions | 1 warm-up + 3 measured runs per cell; Gemma mirmir uses 2 warm-ups |
@@ -37,6 +38,7 @@ matrix coverage, and per-depth results.
 |:---|:---|---:|---:|---:|
 | [Qwen3-4B BF16](qwen3-4b.md) | NVIDIA GX10 (GB10) | 4,538.6 / 4,782.4<br>94.9% · 6/36 wins | 34.14 / 32.84<br>103.9% · 26/36 wins | 2,424 / 2,015<br>1.203× · 1/36 wins |
 | [Qwen3.6-35B-A3B NVFP4](qwen3.6-35b-a3b-nvfp4.md) | NVIDIA GX10 (GB10) | 4,681.9 / 4,562.6<br>102.6% · 19/36 wins | 75.60 / 79.25<br>95.4% · 7/36 wins | 2,159 / 2,305<br>0.937× · 22/36 wins |
+| [Qwen3.6-35B-A3B FP8](qwen3.6-35b-a3b-fp8.md) | NVIDIA GX10 (GB10) | 4,042.3 / 3,377.4<br>119.7% · 5/6 wins | 63.94 / 55.38<br>115.5% · 6/6 wins | 1,289 / 1,627<br>0.792× · 6/6 wins |
 | [Qwen3.8-27B BF16](qwen3.8-27b.md) | NVIDIA GX10 (GB10) | 1,249.1 / 1,067.3<br>117.0% · 36/36 wins | 9.02 / 8.99<br>100.3% · 20/36 wins | 8,001 / 10,218<br>0.783× · 36/36 wins |
 | [GPT-OSS-20B BF16](gpt-oss-20b-bf16.md) | NVIDIA GX10 (GB10) | 2,733.7 / 2,931.3<br>93.3% · 10/28 wins | 41.62 / 19.11<br>217.7% · 27/28 wins | 18,146 / 13,404<br>1.354× · 4/28 wins |
 | [Kimi Linear 48B-A3B BF16](kimi-linear-48b-a3b.md) | NVIDIA GX10 (GB10) | 2,182.9 / 1,921.5<br>113.6% · 40/52 wins | 26.47 / 24.40<br>108.5% · 34/52 wins | 6,476 / 7,209<br>0.898× · 37/52 wins |
@@ -50,6 +52,10 @@ the [page](gpt-oss-20b-bf16.md) has every cell and that caveat.
 Kimi Linear compares mirmir with vLLM 0.31.0, which serves this model's
 Kimi Delta Attention; the [page](kimi-linear-48b-a3b.md) records the memory
 settings both engines needed on a 121 GiB device.
+
+Qwen3.6-35B-A3B FP8 is the official block-scaled release at depths 0 and
+8,192 and concurrency 1 and 4 (6 cells), against vLLM 0.31.0 on 2026-12-11;
+its [page](qwen3.6-35b-a3b-fp8.md) also has the opt-in 8-bit output head.
 
 ## CUDA — GGUF
 
@@ -91,6 +97,13 @@ the ratios.
 | [Gemma 4 26B-A4B IT 4-bit](gemma4-26b-a4b-it-4bit.md) | Apple M5 Pro<br>64 GiB | 1,846.4 / 1,595.4<br>115.7% · 16/32 wins | 104.97 / 87.63<br>119.8% · 31/32 wins | 6,258 / 7,040<br>0.889× · 16/32 wins | 4 of 36 |
 | [Qwen3-4B BF16](qwen3-4b.md) | Apple M5 Pro<br>64 GiB | 1,841.5 / 1,738.0<br>106.0% · 21/28 wins | 55.33 / 54.67<br>101.2% · 18/28 wins | 5,583 / 5,846<br>0.955× · 21/28 wins | 8 of 36 |
 | [Qwen3.8-27B 4-bit](qwen3.8-27b-4bit.md) | Apple M5 Pro<br>64 GiB | 352.3 / 351.7<br>100.2% · 3/26 wins | 27.19 / 26.66<br>102.0% · 10/26 wins | 25,070 / 24,902<br>1.007× · 3/26 wins | 10 of 36 |
+| [Qwen3.6-35B-A3B FP8](qwen3.6-35b-a3b-fp8.md) | Apple M5 Pro<br>64 GiB | 2,394.9 / 2,268.8<br>105.6% · 4/6 wins | 77.02 / 88.16<br>87.4% · 0/6 wins | 2,723 / 2,883<br>0.945× · 4/6 wins | 0 of 6 |
+
+Qwen3.6-35B-A3B FP8 is a 6-cell matrix (depths 0 and 8,192, concurrency 1 and
+4) on 2026-12-11 with libmir `f7f52a34`. MLX-LM cannot load the FP8 release and
+runs its own 8-bit conversion of it; mirmir runs the release, whose BF16
+`lm_head` and router it keeps. The [page](qwen3.6-35b-a3b-fp8.md) has the
+opt-in 8-bit head (TG 97.4%) and mirmir on the conversion (TG 107.8%).
 
 ## Metal — GGUF
 
